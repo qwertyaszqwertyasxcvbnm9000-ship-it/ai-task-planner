@@ -380,7 +380,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     const listEl = unscheduledQueue.querySelector('#unscheduled-queue-items');
     unscheduledTasks.forEach(t => {
       const row = document.createElement('div');
-      row.className = 'flex items-center justify-between gap-2 rounded-xl border border-line bg-tile px-3 py-2 text-xs';
+      row.className = 'flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs backdrop-blur-md';
       const isRescheduled = t.status === 'RESCHEDULED';
       row.innerHTML = `
         <div class="min-w-0 flex-1">
@@ -448,10 +448,10 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       const startLabel = `${String(emptyRunStart).padStart(2, '0')}:00`;
       const endLabel = `${String(emptyRunEnd + 1).padStart(2, '0')}:00`;
       const gapBar = document.createElement('div');
-      gapBar.className = 'flex items-center justify-between border-t border-line/70 py-2 text-xs text-zinc-500';
+      gapBar.className = 'flex items-center justify-between border-t border-white/[0.07] py-2 text-xs text-zinc-400';
       gapBar.innerHTML = `
         <span class="w-14 shrink-0">${startLabel}</span>
-        <span class="flex-1 rounded-lg border border-dashed border-line/80 bg-ink/40 px-3 py-1.5 text-zinc-500">
+        <span class="flex-1 rounded-xl border border-dashed border-white/15 bg-white/[0.03] px-3 py-1.5 text-zinc-400 backdrop-blur-sm">
           ${startLabel} – ${endLabel} • ${hoursCount}h free window
         </span>
       `;
@@ -640,7 +640,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       }
 
       const item = document.createElement('div');
-      item.className = 'flex items-center justify-between rounded-xl border border-line bg-ink px-3 py-2 text-xs';
+      item.className = 'flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs backdrop-blur-md';
       item.innerHTML = `
         <span class="font-medium text-zinc-200">${escapeHtml(cat)}</span>
         <span class="font-semibold ${diffClass}">${diffLabel}</span>
@@ -977,17 +977,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
   function showToast(msg) {
     const toast = document.createElement('div');
-    toast.style.position = 'fixed';
-    toast.style.bottom = '2rem';
-    toast.style.right = '2rem';
-    toast.style.background = '#f4b740';
-    toast.style.color = '#0d0f12';
-    toast.style.padding = '0.75rem 1.25rem';
-    toast.style.borderRadius = '14px';
-    toast.style.boxShadow = '0 10px 25px rgba(0,0,0,0.5)';
-    toast.style.fontSize = '0.85rem';
-    toast.style.fontWeight = '600';
-    toast.style.zIndex = '9999';
+    toast.className = 'fixed bottom-8 right-8 z-[9999] rounded-2xl border border-amber-200/35 bg-sun/90 px-5 py-3 text-sm font-semibold text-ink shadow-2xl backdrop-blur-xl';
     toast.textContent = msg;
     document.body.appendChild(toast);
     setTimeout(() => {

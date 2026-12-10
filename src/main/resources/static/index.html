@@ -20,99 +20,137 @@
   <style type="text/tailwindcss">
     @layer base {
       :root { --text-dim: #71717a; --text-muted: #a1a1aa; }
-      body { @apply bg-ink font-sans text-zinc-300 antialiased; font-variant-numeric: tabular-nums; }
+      body {
+        @apply font-sans text-zinc-200 antialiased;
+        font-variant-numeric: tabular-nums;
+        background-color: #090c12;
+        background-image:
+          radial-gradient(60rem 40rem at 12% 8%, rgba(244, 183, 64, 0.14), transparent 60%),
+          radial-gradient(55rem 42rem at 88% 18%, rgba(92, 214, 200, 0.12), transparent 60%),
+          radial-gradient(50rem 40rem at 55% 88%, rgba(99, 102, 241, 0.12), transparent 65%);
+        background-attachment: fixed;
+        min-height: 100vh;
+      }
+      select option { background-color: #12161f; color: #f4f4f5; }
       :focus-visible { @apply outline-none ring-2 ring-sun/70 ring-offset-2 ring-offset-ink; }
       ::-webkit-scrollbar { width: 6px; }
-      ::-webkit-scrollbar-thumb { @apply rounded bg-zinc-700; }
+      ::-webkit-scrollbar-thumb { @apply rounded bg-white/15; }
     }
     @layer components {
-      .tile { @apply rounded-3xl border border-line bg-tile p-5; }
+      .tile {
+        @apply rounded-3xl border border-white/10 bg-white/[0.04] p-5 backdrop-blur-xl transition duration-200;
+        box-shadow: 0 12px 40px -10px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      }
+      .tile:hover { @apply border-white/15 bg-white/[0.055]; }
       .tile-title { @apply font-display text-lg font-semibold text-zinc-100; }
-      .tile-hint { @apply mt-1 text-sm text-zinc-500; }
-      .field-label { @apply mb-1 block text-sm text-zinc-400; }
-      .form-control { @apply w-full rounded-xl border border-line bg-ink px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-sun/60; }
-      .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-xl bg-sun px-4 py-2 text-sm font-semibold text-ink transition hover:brightness-110 disabled:opacity-50; }
-      .btn-secondary { @apply inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-white/5 px-3 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10; }
-      .btn-pill { @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-ink px-2.5 py-1 text-xs font-medium text-zinc-400 transition hover:border-zinc-600 hover:text-zinc-200; }
-      .btn-pill.active { @apply border-sun/60 bg-sun/10 text-sun; }
-      .status-dot { @apply h-2 w-2 rounded-full bg-emerald-400; }
-      .status-dot.offline { @apply bg-sun; }
+      .tile-hint { @apply mt-1 text-sm text-zinc-400; }
+      .field-label { @apply mb-1 block text-sm text-zinc-300; }
+      .form-control { @apply w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-sm text-zinc-100 backdrop-blur-md placeholder:text-zinc-500 focus:border-sun/60; }
+      .btn-primary {
+        @apply inline-flex items-center justify-center gap-2 rounded-xl border border-amber-200/30 bg-sun/90 px-4 py-2 text-sm font-semibold text-ink backdrop-blur-md transition hover:bg-sun disabled:opacity-50;
+        box-shadow: 0 6px 20px -4px rgba(244, 183, 64, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+      }
+      .btn-secondary {
+        @apply inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2 text-sm font-medium text-zinc-200 backdrop-blur-md transition hover:border-white/20 hover:bg-white/[0.12];
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      }
+      .btn-pill { @apply inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-1 text-xs font-medium text-zinc-300 backdrop-blur-md transition hover:border-white/20 hover:bg-white/[0.1]; }
+      .btn-pill.active { @apply border-sun/50 bg-sun/15 text-sun; }
+      .status-dot { @apply h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]; }
+      .status-dot.offline { @apply bg-sun shadow-[0_0_8px_rgba(244,183,64,0.8)]; }
 
-      .anchor-item { @apply mb-2 flex items-center justify-between gap-3 rounded-xl border border-line border-l-2 border-l-lagoon bg-ink px-3 py-2 text-sm; }
+      .anchor-item {
+        @apply mb-2 flex items-center justify-between gap-3 rounded-xl border border-white/10 border-l-2 border-l-lagoon bg-white/[0.04] px-3 py-2 text-sm backdrop-blur-md;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      }
       .anchor-time { @apply text-xs font-medium text-lagoon; }
 
-      .timeline-hour-slot { @apply grid min-h-14 grid-cols-[3.5rem_1fr] border-t border-line/70; }
+      .timeline-hour-slot { @apply grid min-h-14 grid-cols-[3.5rem_1fr] border-t border-white/[0.07]; }
       .hour-label { @apply pt-1 text-xs text-zinc-500; }
       .hour-content { @apply flex flex-col gap-1.5 py-1.5; }
-      .task-block { @apply rounded-xl border border-line border-l-4 border-l-sun bg-[#1a1e25] px-3 py-2.5 transition hover:border-zinc-700; }
+      .task-block {
+        @apply rounded-xl border border-white/10 border-l-4 border-l-sun bg-white/[0.055] px-3 py-2.5 backdrop-blur-md transition hover:border-white/20 hover:bg-white/[0.08];
+        box-shadow: 0 4px 20px -6px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+      }
       .task-block.completed { @apply border-l-emerald-400 opacity-60; }
       .task-block.completed .task-title { @apply line-through; }
-      .task-block.anchor { @apply border-l-lagoon bg-ink; }
+      .task-block.anchor { @apply border-l-lagoon bg-lagoon/[0.06] hover:bg-lagoon/[0.09]; }
       .task-top { @apply mb-1 flex items-center justify-between gap-2; }
       .task-title { @apply text-sm font-medium text-zinc-100; }
       .task-badges { @apply flex flex-wrap items-center justify-end gap-1.5; }
       .task-meta { @apply flex items-center justify-between gap-2 text-xs text-zinc-400; }
-      .ai-reasoning-tag { @apply mt-2 flex items-start gap-1.5 rounded-lg bg-sun/10 px-2.5 py-1.5 text-xs text-sun; }
+      .ai-reasoning-tag { @apply mt-2 flex items-start gap-1.5 rounded-lg border border-sun/20 bg-sun/10 px-2.5 py-1.5 text-xs text-sun backdrop-blur-sm; }
       .task-complete-check { @apply h-4 w-4 cursor-pointer accent-[#f4b740]; }
 
-      .badge { @apply rounded-full bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-300; }
-      .badge-deep { @apply bg-sun/15 text-sun; }
-      .badge-creative { @apply bg-fuchsia-400/15 text-fuchsia-300; }
-      .badge-admin { @apply bg-sky-400/15 text-sky-300; }
-      .badge-health { @apply bg-emerald-400/15 text-emerald-300; }
-      .badge-learning { @apply bg-pink-400/15 text-pink-300; }
-      .badge-errand { @apply bg-orange-400/15 text-orange-300; }
+      .badge { @apply rounded-full border border-white/10 bg-white/[0.07] px-2 py-0.5 text-[11px] font-medium text-zinc-200 backdrop-blur-sm; }
+      .badge-deep { @apply border-sun/30 bg-sun/15 text-sun; }
+      .badge-creative { @apply border-fuchsia-400/30 bg-fuchsia-400/15 text-fuchsia-300; }
+      .badge-admin { @apply border-sky-400/30 bg-sky-400/15 text-sky-300; }
+      .badge-health { @apply border-emerald-400/30 bg-emerald-400/15 text-emerald-300; }
+      .badge-learning { @apply border-pink-400/30 bg-pink-400/15 text-pink-300; }
+      .badge-errand { @apply border-orange-400/30 bg-orange-400/15 text-orange-300; }
 
-      .metric-box { @apply rounded-2xl bg-ink p-4; }
+      .metric-box {
+        @apply rounded-2xl border border-white/10 bg-white/[0.04] p-4 backdrop-blur-md;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      }
       .metric-val { @apply font-display text-4xl font-bold tracking-tight text-zinc-100; }
       .metric-val.good { @apply text-emerald-300; }
       .metric-val.warn { @apply text-sun; }
-      .metric-lbl { @apply mt-1 text-sm text-zinc-500; }
+      .metric-lbl { @apply mt-1 text-sm text-zinc-400; }
 
-      .circadian-chart { @apply flex h-40 items-end gap-1; }
+      .circadian-chart { @apply flex h-40 items-end gap-1 rounded-2xl border border-white/[0.06] bg-black/20 p-3 backdrop-blur-md; }
       .chart-bar-wrap { @apply flex h-full flex-1 cursor-default flex-col items-center justify-end; }
-      .chart-bar { @apply w-full rounded-t bg-zinc-700 transition-[height] duration-300; }
-      .chart-bar.peak { @apply bg-sun; }
-      .chart-bar.dip { @apply bg-zinc-800; }
-      .chart-bar-wrap:hover .chart-bar { @apply bg-zinc-400; }
-      .chart-hour-tick { @apply mt-1 text-[10px] text-zinc-500; }
+      .chart-bar { @apply w-full rounded-t bg-white/20 transition-[height] duration-300; }
+      .chart-bar.peak { @apply bg-sun/90 shadow-[0_0_12px_rgba(244,183,64,0.35)]; }
+      .chart-bar.dip { @apply bg-white/10; }
+      .chart-bar-wrap:hover .chart-bar { @apply bg-white/45; }
+      .chart-hour-tick { @apply mt-1 text-[10px] text-zinc-400; }
 
       .insights-list { @apply grid grid-cols-1 gap-2 md:grid-cols-2; }
-      .insight-item { @apply flex items-start gap-2 rounded-xl border border-line bg-ink px-3 py-2.5 text-sm text-zinc-300; }
+      .insight-item {
+        @apply flex items-start gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-sm text-zinc-200 backdrop-blur-md;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      }
       .insight-item.warn { @apply border-l-2 border-l-sun; }
       .insight-item.success { @apply border-l-2 border-l-emerald-400; }
       .insight-item.info { @apply border-l-2 border-l-lagoon; }
 
-      .modal-overlay { @apply fixed inset-0 z-50 hidden items-center justify-center bg-black/70 p-4 backdrop-blur-sm; }
+      .modal-overlay { @apply fixed inset-0 z-50 hidden items-center justify-center bg-black/60 p-4 backdrop-blur-md; }
       .modal-overlay.active { @apply flex; }
-      .feedback-btn { @apply cursor-pointer rounded-xl border border-line bg-ink px-3 py-2 text-center text-sm text-zinc-400 transition; }
-      .feedback-btn.active, .feedback-btn:hover { @apply border-sun/60 bg-sun/10 text-zinc-100; }
+      .modal-glass {
+        @apply w-full max-w-lg rounded-3xl border border-white/15 bg-[#11151f]/75 backdrop-blur-2xl;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      }
+      .feedback-btn { @apply cursor-pointer rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-center text-sm text-zinc-300 backdrop-blur-md transition; }
+      .feedback-btn.active, .feedback-btn:hover { @apply border-sun/60 bg-sun/15 text-zinc-100; }
 
-      .dropzone { @apply mt-3 flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-line bg-ink/70 px-3 py-3 text-center text-xs text-zinc-400 transition hover:border-sun/60 hover:text-zinc-200; }
-      .dropzone.dragover { @apply border-sun bg-sun/10 text-sun; }
+      .dropzone { @apply mt-3 flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-white/15 bg-white/[0.03] px-3 py-3 text-center text-xs text-zinc-400 backdrop-blur-md transition hover:border-sun/60 hover:bg-sun/[0.05] hover:text-zinc-200; }
+      .dropzone.dragover { @apply border-sun bg-sun/15 text-sun; }
     }
   </style>
 </head>
 <body>
 
-  <header class="mx-auto flex max-w-[1500px] flex-wrap items-center justify-between gap-4 px-4 py-5 sm:px-6">
+  <header class="sticky top-0 z-40 border-b border-white/10 bg-[#090c12]/65 backdrop-blur-xl">
+    <div class="mx-auto flex max-w-[1500px] flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
     <div class="flex items-center gap-3">
-      <div class="grid h-10 w-10 place-items-center rounded-2xl bg-sun text-ink" aria-hidden="true">
+      <div class="grid h-10 w-10 place-items-center rounded-2xl border border-amber-200/30 bg-sun/90 text-ink shadow-[0_6px_20px_rgba(244,183,64,0.35)]" aria-hidden="true">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 18a9 9 0 0 1 18 0"/><path d="M12 4v3M4.9 8.9l2 2M19.1 8.9l-2 2M2 18h20"/></svg>
       </div>
       <div>
         <h1 class="font-display text-xl font-bold leading-tight text-zinc-100">AuraRoutine</h1>
-        <p class="text-sm text-zinc-500">AI behavioral routine scheduler</p>
+        <p class="text-sm text-zinc-400">AI behavioral routine scheduler</p>
       </div>
     </div>
 
     <div class="flex flex-wrap items-center gap-2 sm:gap-3">
-      <button id="ai-status-badge" type="button" class="flex items-center gap-2 rounded-full border border-line bg-tile px-3 py-1.5 text-sm text-zinc-400 transition hover:border-zinc-600" title="AI Engine Status — click to configure">
+      <button id="ai-status-badge" type="button" class="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.06] px-3 py-1.5 text-sm text-zinc-300 backdrop-blur-md transition hover:border-white/20 hover:bg-white/[0.1]" title="AI Engine Status — click to configure">
         <span class="status-dot"></span>
         <span id="ai-model-label">Checking AI engine...</span>
       </button>
 
-      <div class="flex items-center rounded-xl border border-line bg-tile px-1">
+      <div class="flex items-center rounded-xl border border-white/10 bg-white/[0.06] px-1 backdrop-blur-md">
         <button id="prev-day-btn" class="rounded-lg px-2 py-2 text-zinc-400 hover:text-white" title="Previous day" aria-label="Previous day">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="m15 6-6 6 6 6"/></svg>
         </button>
@@ -130,9 +168,10 @@
       <a id="export-ics-btn" class="btn-secondary" href="/api/calendar/export.ics" download>Export .ics</a>
       <button id="smart-schedule-btn" class="btn-primary"><span>✨</span> Smart Schedule Day</button>
     </div>
+    </div>
   </header>
 
-  <main class="mx-auto grid max-w-[1500px] grid-cols-1 gap-4 px-4 pb-10 sm:px-6 lg:grid-cols-12">
+  <main class="mx-auto grid max-w-[1500px] grid-cols-1 gap-4 px-4 py-6 pb-12 sm:px-6 lg:grid-cols-12">
 
     <!-- Hero tile: circadian energy curve -->
     <section class="tile lg:col-span-8">
@@ -189,7 +228,7 @@
       </div>
 
       <!-- Unscheduled / Overflow Queue -->
-      <div id="unscheduled-queue" class="mt-4 hidden rounded-2xl border border-line bg-ink/80 p-3"></div>
+      <div id="unscheduled-queue" class="mt-4 hidden rounded-2xl border border-white/10 bg-white/[0.04] p-3 backdrop-blur-md"></div>
 
       <!-- 24h Schedule Timeline -->
       <div id="timeline-scroll-container" class="mt-4 max-h-[82vh] flex-1 overflow-y-auto pr-2"></div>
@@ -248,7 +287,7 @@
       <p class="tile-hint mb-3">Fixed habits the scheduler plans around.</p>
 
       <!-- Inline Custom Anchor Form -->
-      <form id="custom-anchor-form" class="mb-3 hidden rounded-2xl border border-line bg-ink p-3">
+      <form id="custom-anchor-form" class="mb-3 hidden rounded-2xl border border-white/10 bg-white/[0.04] p-3 backdrop-blur-md">
         <div class="grid grid-cols-2 gap-2.5">
           <div class="col-span-2">
             <label for="anchor-name" class="field-label text-xs">Anchor name</label>
@@ -325,8 +364,8 @@
 
   <!-- Task completion modal -->
   <div id="feedback-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
-    <div class="w-full max-w-lg rounded-3xl border border-line bg-tile shadow-2xl">
-      <div class="flex items-center justify-between border-b border-line p-5">
+    <div class="modal-glass">
+      <div class="flex items-center justify-between border-b border-white/10 p-5">
         <h3 id="modal-heading" class="tile-title">Task completed</h3>
         <button id="close-feedback-modal-btn" type="button" class="rounded-lg px-2 py-1 text-zinc-400 hover:text-white" aria-label="Close">✕</button>
       </div>
@@ -348,7 +387,7 @@
         <label for="modal-notes" class="field-label mt-4">Notes (optional)</label>
         <input type="text" id="modal-notes" class="form-control" placeholder="e.g. Interrupted by an urgent call">
       </div>
-      <div class="flex justify-end gap-2 border-t border-line p-4">
+      <div class="flex justify-end gap-2 border-t border-white/10 p-4">
         <button id="cancel-feedback-btn" type="button" class="btn-secondary">Cancel</button>
         <button id="save-feedback-btn" type="button" class="btn-primary">Save feedback</button>
       </div>
@@ -357,8 +396,8 @@
 
   <!-- Routine & AI Settings Modal -->
   <div id="settings-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="settings-modal-heading">
-    <div class="w-full max-w-lg rounded-3xl border border-line bg-tile shadow-2xl">
-      <div class="flex items-center justify-between border-b border-line p-5">
+    <div class="modal-glass">
+      <div class="flex items-center justify-between border-b border-white/10 p-5">
         <h3 id="settings-modal-heading" class="tile-title">Routine &amp; AI Settings</h3>
         <button id="close-settings-modal-btn" type="button" class="rounded-lg px-2 py-1 text-zinc-400 hover:text-white" aria-label="Close">✕</button>
       </div>
@@ -399,7 +438,7 @@
           </div>
         </div>
 
-        <div class="mt-5 flex justify-end gap-2 border-t border-line pt-4">
+        <div class="mt-5 flex justify-end gap-2 border-t border-white/10 pt-4">
           <button type="button" id="cancel-settings-btn" class="btn-secondary">Cancel</button>
           <button type="submit" class="btn-primary">Save settings</button>
         </div>
