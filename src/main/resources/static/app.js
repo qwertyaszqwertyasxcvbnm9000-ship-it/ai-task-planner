@@ -176,7 +176,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
   async function loadTasks() {
     try {
-      timelineDateTitle.innerHTML = `<span>🗓️</span> Daily Schedule (${formatDisplayDate(state.selectedDate)})`;
+      timelineDateTitle.textContent = `Schedule for ${formatDisplayDate(state.selectedDate)}`;
       const res = await fetch(`/api/tasks/day?date=${state.selectedDate}`);
       state.tasks = await res.json();
       renderTimeline();
@@ -262,8 +262,8 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
           aBlock.className = 'task-block anchor';
           aBlock.innerHTML = `
             <div class="task-top">
-              <span class="task-title" style="color: #38bdf8;">⚓ ${escapeHtml(a.name)}</span>
-              <span class="badge" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8;">Fixed Routine</span>
+              <span class="task-title" style="color: #5cd6c8;">⚓ ${escapeHtml(a.name)}</span>
+              <span class="badge" style="background: rgba(92, 214, 200, 0.15); color: #5cd6c8;">Fixed Routine</span>
             </div>
             <div class="task-meta">
               <span class="task-time-range">${a.startTime} - ${a.endTime}</span>
@@ -399,7 +399,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       item.style.fontSize = '0.78rem';
       item.style.marginBottom = '0.4rem';
       item.style.padding = '0.3rem 0.5rem';
-      item.style.background = 'rgba(15, 23, 42, 0.4)';
+      item.style.background = '#0d0f12';
       item.style.borderRadius = '6px';
       item.innerHTML = `
         <span style="color: white; font-weight: 500;">${cat}</span>
@@ -475,7 +475,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       renderTimeline();
 
       if (plan.overallEnergyAlignmentScore !== undefined) {
-        overallAlignmentBadge.textContent = `Circadian Alignment: ${plan.overallEnergyAlignmentScore}%`;
+        overallAlignmentBadge.textContent = `Circadian alignment: ${plan.overallEnergyAlignmentScore}%`;
       }
 
       const engineName = plan.engineUsed || 'AI Engine';
@@ -620,16 +620,15 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     toast.style.position = 'fixed';
     toast.style.bottom = '2rem';
     toast.style.right = '2rem';
-    toast.style.background = 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)';
-    toast.style.color = 'white';
+    toast.style.background = '#f4b740';
+    toast.style.color = '#0d0f12';
     toast.style.padding = '0.75rem 1.25rem';
-    toast.style.borderRadius = '10px';
+    toast.style.borderRadius = '14px';
     toast.style.boxShadow = '0 10px 25px rgba(0,0,0,0.5)';
     toast.style.fontSize = '0.85rem';
     toast.style.fontWeight = '500';
     toast.style.zIndex = '9999';
-    toast.style.animation = 'fadeIn 0.2s ease-out';
-    toast.textContent = msg;
+        toast.textContent = msg;
     document.body.appendChild(toast);
     setTimeout(() => {
       toast.remove();

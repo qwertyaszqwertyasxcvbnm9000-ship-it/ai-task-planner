@@ -1,296 +1,281 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AuraRoutine | AI Behavioral Daily Task Scheduler</title>
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: { extend: {
+        fontFamily: { sans: ['Geist', 'system-ui', 'sans-serif'], display: ['"Bricolage Grotesque"', 'Geist', 'sans-serif'] },
+        colors: { ink: '#0d0f12', tile: '#14171c', line: '#242932', sun: '#f4b740', lagoon: '#5cd6c8' }
+      } }
+    };
+  </script>
+  <style type="text/tailwindcss">
+    @layer base {
+      :root { --text-dim: #71717a; --text-muted: #a1a1aa; }
+      body { @apply bg-ink font-sans text-zinc-300 antialiased; font-variant-numeric: tabular-nums; }
+      :focus-visible { @apply outline-none ring-2 ring-sun/70 ring-offset-2 ring-offset-ink; }
+      ::-webkit-scrollbar { width: 6px; }
+      ::-webkit-scrollbar-thumb { @apply rounded bg-zinc-700; }
+    }
+    @layer components {
+      .tile { @apply rounded-3xl border border-line bg-tile p-5; }
+      .tile-title { @apply font-display text-lg font-semibold text-zinc-100; }
+      .tile-hint { @apply mt-1 text-sm text-zinc-500; }
+      .field-label { @apply mb-1 block text-sm text-zinc-400; }
+      .form-control { @apply w-full rounded-xl border border-line bg-ink px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-sun/60; }
+      .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-xl bg-sun px-4 py-2 text-sm font-semibold text-ink transition hover:brightness-110 disabled:opacity-50; }
+      .btn-secondary { @apply inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-white/5 px-3 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10; }
+      .status-dot { @apply h-2 w-2 rounded-full bg-emerald-400; }
+      .status-dot.offline { @apply bg-sun; }
+
+      .anchor-item { @apply mb-2 flex items-center justify-between gap-3 rounded-xl border border-line border-l-2 border-l-lagoon bg-ink px-3 py-2 text-sm; }
+      .anchor-time { @apply text-xs font-medium text-lagoon; }
+
+      .timeline-hour-slot { @apply grid min-h-14 grid-cols-[3.5rem_1fr] border-t border-line/70; }
+      .hour-label { @apply pt-1 text-xs text-zinc-500; }
+      .hour-content { @apply flex flex-col gap-1.5 py-1; }
+      .task-block { @apply rounded-xl border border-line border-l-4 border-l-sun bg-[#1a1e25] px-3 py-2.5; }
+      .task-block.completed { @apply border-l-emerald-400 line-through opacity-60; }
+      .task-block.anchor { @apply border-l-lagoon bg-ink; }
+      .task-top { @apply mb-1 flex items-center justify-between gap-2; }
+      .task-title { @apply text-sm font-medium text-zinc-100; }
+      .task-badges { @apply flex flex-wrap justify-end gap-1.5; }
+      .task-meta { @apply flex items-center justify-between gap-2 text-xs text-zinc-400; }
+      .ai-reasoning-tag { @apply mt-2 flex gap-1.5 rounded-lg bg-sun/10 px-2 py-1 text-xs text-sun; }
+      .task-complete-check { @apply h-4 w-4 accent-[#f4b740]; }
+
+      .badge { @apply rounded-full bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-300; }
+      .badge-deep { @apply bg-sun/15 text-sun; }
+      .badge-creative { @apply bg-fuchsia-400/15 text-fuchsia-300; }
+      .badge-admin { @apply bg-sky-400/15 text-sky-300; }
+      .badge-health { @apply bg-emerald-400/15 text-emerald-300; }
+      .badge-learning { @apply bg-pink-400/15 text-pink-300; }
+      .badge-errand { @apply bg-orange-400/15 text-orange-300; }
+
+      .metric-box { @apply rounded-2xl bg-ink p-4; }
+      .metric-val { @apply font-display text-4xl font-bold tracking-tight text-zinc-100; }
+      .metric-val.good { @apply text-emerald-300; }
+      .metric-val.warn { @apply text-sun; }
+      .metric-lbl { @apply mt-1 text-sm text-zinc-500; }
+
+      .circadian-chart { @apply flex h-40 items-end gap-1; }
+      .chart-bar-wrap { @apply flex h-full flex-1 cursor-default flex-col items-center justify-end; }
+      .chart-bar { @apply w-full rounded-t bg-zinc-700 transition-[height] duration-300; }
+      .chart-bar.peak { @apply bg-sun; }
+      .chart-bar.dip { @apply bg-zinc-800; }
+      .chart-bar-wrap:hover .chart-bar { @apply bg-zinc-400; }
+      .chart-hour-tick { @apply mt-1 text-[10px] text-zinc-500; }
+
+      .insights-list { @apply flex flex-col gap-2; }
+      .insight-item { @apply flex items-start gap-2 rounded-xl border border-line bg-ink px-3 py-2 text-sm text-zinc-300; }
+      .insight-item.warn { @apply border-l-2 border-l-sun; }
+      .insight-item.success { @apply border-l-2 border-l-emerald-400; }
+
+      .modal-overlay { @apply fixed inset-0 z-50 hidden items-center justify-center bg-black/70 p-4 backdrop-blur-sm; }
+      .modal-overlay.active { @apply flex; }
+      .feedback-btn { @apply cursor-pointer rounded-xl border border-line bg-ink px-3 py-2 text-center text-sm text-zinc-400 transition; }
+      .feedback-btn.active, .feedback-btn:hover { @apply border-sun/60 bg-sun/10 text-zinc-100; }
+    }
+  </style>
 </head>
 <body>
 
-  <!-- Top Navigation Header -->
-  <header>
-    <div class="header-container">
-      <div class="logo-group">
-        <div class="logo-icon">⚡</div>
-        <div class="logo-text">
-          <h1>AuraRoutine</h1>
-          <span>AI Behavioral Routine Scheduler</span>
-        </div>
+  <header class="mx-auto flex max-w-[1500px] flex-wrap items-center justify-between gap-4 px-4 py-5 sm:px-6">
+    <div class="flex items-center gap-3">
+      <div class="grid h-10 w-10 place-items-center rounded-2xl bg-sun text-ink" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 18a9 9 0 0 1 18 0"/><path d="M12 4v3M4.9 8.9l2 2M19.1 8.9l-2 2M2 18h20"/></svg>
+      </div>
+      <div>
+        <h1 class="font-display text-xl font-bold leading-tight text-zinc-100">AuraRoutine</h1>
+        <p class="text-sm text-zinc-500">AI behavioral routine scheduler</p>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+      <div id="ai-status-badge" class="flex items-center gap-2 rounded-full border border-line bg-tile px-3 py-1.5 text-sm text-zinc-400" title="AI Engine Status">
+        <span class="status-dot"></span>
+        <span id="ai-model-label">Checking AI engine...</span>
       </div>
 
-      <div class="header-actions">
-        <!-- AI Status Badge -->
-        <div id="ai-status-badge" class="ai-status-pill" title="AI Engine Status">
-          <span class="status-dot"></span>
-          <span id="ai-model-label">Checking AI Engine...</span>
-        </div>
-
-        <!-- Date Selector -->
-        <div class="date-picker-wrap">
-          <button id="prev-day-btn" title="Previous Day">◀</button>
-          <input type="date" id="current-date-input">
-          <button id="next-day-btn" title="Next Day">▶</button>
-        </div>
-
-        <!-- Smart Schedule Action -->
-        <button id="smart-schedule-btn" class="btn-primary">
-          <span>✨</span> Smart Schedule Day
+      <div class="flex items-center rounded-xl border border-line bg-tile px-1">
+        <button id="prev-day-btn" class="rounded-lg px-2 py-2 text-zinc-400 hover:text-white" title="Previous day" aria-label="Previous day">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="m15 6-6 6 6 6"/></svg>
         </button>
-
-        <!-- Calendar Export (.ics) -->
-        <a id="export-ics-btn" class="btn-secondary" href="/api/calendar/export.ics" download>
-          <span>📅</span> Export .ICS
-        </a>
+        <input type="date" id="current-date-input" class="bg-transparent px-1 py-1.5 text-sm text-zinc-100 [color-scheme:dark]">
+        <button id="next-day-btn" class="rounded-lg px-2 py-2 text-zinc-400 hover:text-white" title="Next day" aria-label="Next day">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
       </div>
+
+      <a id="export-ics-btn" class="btn-secondary" href="/api/calendar/export.ics" download>Export .ics</a>
+      <button id="smart-schedule-btn" class="btn-primary"><span>✨</span> Smart Schedule Day</button>
     </div>
   </header>
 
-  <!-- Main 3-Column Layout -->
-  <main class="app-container">
+  <main class="mx-auto grid max-w-[1500px] grid-cols-1 gap-4 px-4 pb-10 sm:px-6 lg:grid-cols-12">
 
-    <!-- Column 1: Task Entry & Routine Anchors -->
-    <section class="col-tasks">
-
-      <!-- Quick Add Task -->
-      <div class="glass-panel" style="margin-bottom: 1.25rem;">
-        <div class="card-header">
-          <h2 class="card-title"><span>➕</span> Add New Task</h2>
+    <!-- Hero tile: circadian energy curve -->
+    <section class="tile lg:col-span-8">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h2 class="tile-title">Your energy through the day</h2>
+          <p class="tile-hint">Hard tasks get routed to the amber hours.</p>
         </div>
-        <div class="card-body">
-          <form id="new-task-form">
-            <div class="form-group">
-              <label for="task-title">Task Title</label>
-              <input type="text" id="task-title" class="form-control" placeholder="e.g. Design GraphQL Schema" required>
-            </div>
-
-            <div class="form-row">
-              <div class="form-group">
-                <label for="task-category">Category</label>
-                <select id="task-category" class="form-control">
-                  <option value="DEEP_WORK">Deep Work</option>
-                  <option value="CREATIVE">Creative</option>
-                  <option value="ADMINISTRATIVE">Administrative</option>
-                  <option value="HEALTH_FITNESS">Health & Fitness</option>
-                  <option value="LEARNING">Learning</option>
-                  <option value="ERRAND">Errand</option>
-                  <option value="REST_LEISURE">Rest / Leisure</option>
-                </select>
-              </div>
-
-              <div class="form-group">
-                <label for="task-est-mins">Est. Mins</label>
-                <input type="number" id="task-est-mins" class="form-control" value="45" min="10" max="360" step="5">
-              </div>
-            </div>
-
-            <div class="form-row">
-              <div class="form-group">
-                <label for="task-priority">Priority</label>
-                <select id="task-priority" class="form-control">
-                  <option value="HIGH">High</option>
-                  <option value="MEDIUM" selected>Medium</option>
-                  <option value="LOW">Low</option>
-                </select>
-              </div>
-
-              <div class="form-group">
-                <label for="task-energy">Cognitive Load</label>
-                <select id="task-energy" class="form-control">
-                  <option value="HIGH">High (Peak Focus)</option>
-                  <option value="MEDIUM" selected>Medium</option>
-                  <option value="LOW">Low (Shallow)</option>
-                </select>
-              </div>
-            </div>
-
-            <button type="submit" class="btn-primary" style="width: 100%; justify-content: center; margin-top: 0.5rem;">
-              Add Task to Day
-            </button>
-          </form>
-        </div>
+        <span id="chronotype-badge" class="badge badge-deep text-xs">Morning Lark</span>
       </div>
-
-      <!-- Recurring Routine Anchors -->
-      <div class="glass-panel" style="margin-bottom: 1.25rem;">
-        <div class="card-header">
-          <h2 class="card-title"><span>⚓</span> Routine Anchors</h2>
-          <button id="add-anchor-toggle-btn" class="btn-secondary" style="padding: 0.25rem 0.6rem; font-size: 0.75rem;">
-            + Custom
-          </button>
-        </div>
-        <div class="card-body">
-          <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 0.75rem;">
-            Fixed habits and non-negotiables that the AI schedules tasks around.
-          </p>
-          <div id="anchors-list">
-            <!-- Rendered dynamically -->
-          </div>
-        </div>
-      </div>
-
-      <!-- Upload Past Routine / AI Routine Learner -->
-      <div class="glass-panel">
-        <div class="card-header">
-          <h2 class="card-title"><span>📥</span> Learn Past Routine</h2>
-        </div>
-        <div class="card-body">
-          <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 0.75rem;">
-            Upload your historical schedule (CSV, JSON, ICS) or paste free-form text. The AI extracts habits, anchor slots, and peak hours.
-          </p>
-
-          <div style="display: flex; gap: 0.5rem; margin-bottom: 0.5rem;">
-            <button id="load-sample-routine-btn" class="btn-secondary" style="font-size: 0.75rem; flex: 1;">
-              📄 Load Sample CSV
-            </button>
-            <button id="load-sample-text-btn" class="btn-secondary" style="font-size: 0.75rem; flex: 1;">
-              ✍️ Sample Notes
-            </button>
-          </div>
-
-          <textarea id="routine-upload-text" class="form-control" rows="4"
-                    placeholder="Paste CSV, iCalendar (.ics), JSON, or natural notes like:&#10;7:00 AM Wake up&#10;7:30 AM Gym&#10;12:30 PM Lunch&#10;19:30 Dinner"></textarea>
-
-          <button id="submit-routine-upload-btn" class="btn-primary" style="width: 100%; justify-content: center; margin-top: 0.75rem;">
-            🧠 Analyze & Learn Routine
-          </button>
-        </div>
-      </div>
-
-    </section>
-
-    <!-- Column 2: Interactive Day Timeline -->
-    <section class="col-timeline">
-      <div class="glass-panel timeline-card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title" id="timeline-date-title"><span>🗓️</span> Daily Schedule</h2>
-            <p id="timeline-subtitle" style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.2rem;">
-              Showing timeline for today
-            </p>
-          </div>
-
-          <div class="timeline-header-actions">
-            <span id="overall-alignment-badge" class="badge badge-deep" style="font-size: 0.78rem;">
-              Circadian Alignment: --
-            </span>
-          </div>
-        </div>
-
-        <div class="card-body">
-          <!-- Timeline hour blocks -->
-          <div id="timeline-scroll-container" class="timeline-container">
-            <!-- Rendered dynamically -->
-          </div>
-        </div>
+      <div id="circadian-chart" class="circadian-chart mt-5"></div>
+      <div class="mt-3 flex flex-wrap gap-4 text-xs text-zinc-500">
+        <span class="flex items-center gap-1.5"><i class="h-2 w-2 rounded-sm bg-sun"></i>Peak focus</span>
+        <span class="flex items-center gap-1.5"><i class="h-2 w-2 rounded-sm bg-zinc-700"></i>Steady</span>
+        <span class="flex items-center gap-1.5"><i class="h-2 w-2 rounded-sm bg-zinc-800 ring-1 ring-zinc-600"></i>Post-lunch dip</span>
       </div>
     </section>
 
-    <!-- Column 3: Learned Profile & Habit Drift Analytics -->
-    <section class="col-analytics">
-
-      <!-- Circadian Energy Curve -->
-      <div class="glass-panel" style="margin-bottom: 1.25rem;">
-        <div class="card-header">
-          <h2 class="card-title"><span>⚡</span> Circadian Energy Curve</h2>
-          <span id="chronotype-badge" class="badge badge-creative">Morning Lark</span>
+    <!-- Drift metrics -->
+    <section class="tile lg:col-span-4">
+      <h2 class="tile-title">Habit drift</h2>
+      <div class="mt-4 grid grid-cols-2 gap-3">
+        <div class="metric-box">
+          <div id="metric-drift-pct" class="metric-val">0%</div>
+          <div class="metric-lbl">Routine drift</div>
         </div>
-        <div class="card-body">
-          <p style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 0.5rem;">
-            Learned hourly productivity index (00:00 - 23:00). High demand tasks are routed to peak hours.
-          </p>
-
-          <div id="circadian-chart" class="circadian-chart">
-            <!-- 24 hourly bars rendered dynamically -->
-          </div>
-
-          <div style="display: flex; justify-content: space-between; font-size: 0.7rem; color: var(--text-dim);">
-            <span>06:00 (Wake)</span>
-            <span style="color: #818cf8; font-weight: 600;">Peak (09-12)</span>
-            <span>Dip (13-15)</span>
-            <span>23:00 (Sleep)</span>
-          </div>
+        <div class="metric-box">
+          <div id="metric-accuracy-pct" class="metric-val good">100%</div>
+          <div class="metric-lbl">Estimate accuracy</div>
         </div>
       </div>
+      <p class="tile-hint">Updates each time you finish a task and give feedback.</p>
+    </section>
 
-      <!-- Duration Velocity Learning -->
-      <div class="glass-panel" style="margin-bottom: 1.25rem;">
-        <div class="card-header">
-          <h2 class="card-title"><span>⏱️</span> Learned Task Velocities</h2>
+    <!-- Timeline: tall tile -->
+    <section class="tile lg:col-span-7 lg:row-span-3">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 class="tile-title" id="timeline-date-title">Daily schedule</h2>
+          <p id="timeline-subtitle" class="tile-hint">Showing timeline for today</p>
         </div>
-        <div class="card-body">
-          <p style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 0.75rem;">
-            Bayesian multipliers learned from actual vs. estimated durations to prevent schedule overrun.
-          </p>
-
-          <div id="multipliers-list">
-            <!-- Rendered dynamically -->
-          </div>
-        </div>
+        <span id="overall-alignment-badge" class="badge badge-deep">Circadian alignment: --</span>
       </div>
+      <div id="timeline-scroll-container" class="mt-4 max-h-[72vh] overflow-y-auto pr-2"></div>
+    </section>
 
-      <!-- Habit Drift & AI Coach -->
-      <div class="glass-panel">
-        <div class="card-header">
-          <h2 class="card-title"><span>🧭</span> Habit Drift Analytics</h2>
+    <!-- Add task -->
+    <section class="tile lg:col-span-5">
+      <h2 class="tile-title">Add a task</h2>
+      <form id="new-task-form" class="mt-4 grid grid-cols-2 gap-3">
+        <div class="col-span-2">
+          <label for="task-title" class="field-label">Task title</label>
+          <input type="text" id="task-title" class="form-control" placeholder="e.g. Design GraphQL schema" required>
         </div>
-        <div class="card-body">
-          <div class="metric-row">
-            <div class="metric-box">
-              <div id="metric-drift-pct" class="metric-val">0%</div>
-              <div class="metric-lbl">Routine Drift</div>
-            </div>
-            <div class="metric-box">
-              <div id="metric-accuracy-pct" class="metric-val good">100%</div>
-              <div class="metric-lbl">Estimation Accuracy</div>
-            </div>
-          </div>
+        <div>
+          <label for="task-category" class="field-label">Category</label>
+          <select id="task-category" class="form-control">
+            <option value="DEEP_WORK">Deep work</option>
+            <option value="CREATIVE">Creative</option>
+            <option value="ADMINISTRATIVE">Administrative</option>
+            <option value="HEALTH_FITNESS">Health &amp; fitness</option>
+            <option value="LEARNING">Learning</option>
+            <option value="ERRAND">Errand</option>
+            <option value="REST_LEISURE">Rest / leisure</option>
+          </select>
+        </div>
+        <div>
+          <label for="task-est-mins" class="field-label">Minutes</label>
+          <input type="number" id="task-est-mins" class="form-control" value="45" min="10" max="360" step="5">
+        </div>
+        <div>
+          <label for="task-priority" class="field-label">Priority</label>
+          <select id="task-priority" class="form-control">
+            <option value="HIGH">High</option>
+            <option value="MEDIUM" selected>Medium</option>
+            <option value="LOW">Low</option>
+          </select>
+        </div>
+        <div>
+          <label for="task-energy" class="field-label">Cognitive load</label>
+          <select id="task-energy" class="form-control">
+            <option value="HIGH">High (peak focus)</option>
+            <option value="MEDIUM" selected>Medium</option>
+            <option value="LOW">Low (shallow)</option>
+          </select>
+        </div>
+        <button type="submit" class="btn-primary col-span-2">Add task to day</button>
+      </form>
+    </section>
 
-          <div id="habit-insights-container" class="insights-list">
-            <!-- Dynamic insights & alerts -->
-          </div>
-        </div>
+    <!-- Anchors -->
+    <section class="tile lg:col-span-5">
+      <div class="flex items-center justify-between gap-3">
+        <h2 class="tile-title">Routine anchors</h2>
+        <button id="add-anchor-toggle-btn" class="btn-secondary !px-2.5 !py-1 text-xs">+ Custom</button>
       </div>
+      <p class="tile-hint mb-3">Fixed habits the scheduler plans around.</p>
+      <div id="anchors-list" class="max-h-56 overflow-y-auto"></div>
+    </section>
 
+    <!-- Velocities -->
+    <section class="tile lg:col-span-5">
+      <h2 class="tile-title">Learned task speeds</h2>
+      <p class="tile-hint mb-3">Multipliers learned from actual vs. estimated time.</p>
+      <div id="multipliers-list"></div>
+    </section>
+
+    <!-- Learn past routine -->
+    <section class="tile lg:col-span-5">
+      <h2 class="tile-title">Learn your past routine</h2>
+      <p class="tile-hint">Paste a CSV, ICS, JSON or plain notes. The AI extracts anchors and peak hours.</p>
+      <div class="mt-3 flex gap-2">
+        <button id="load-sample-routine-btn" class="btn-secondary flex-1 text-xs">Load sample CSV</button>
+        <button id="load-sample-text-btn" class="btn-secondary flex-1 text-xs">Load sample notes</button>
+      </div>
+      <textarea id="routine-upload-text" class="form-control mt-3" rows="4"
+        placeholder="7:00 AM Wake up&#10;7:30 AM Gym&#10;12:30 PM Lunch&#10;19:30 Dinner"></textarea>
+      <button id="submit-routine-upload-btn" class="btn-primary mt-3 w-full">🧠 Analyze &amp; Learn Routine</button>
+    </section>
+
+    <!-- Insights -->
+    <section class="tile lg:col-span-7">
+      <h2 class="tile-title">What the AI noticed</h2>
+      <div id="habit-insights-container" class="insights-list mt-4"></div>
     </section>
 
   </main>
 
-  <!-- Task Completion / Micro-Feedback Modal -->
-  <div id="feedback-modal" class="modal-overlay">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h3 class="card-title"><span>🎯</span> Task Completed & Micro-Feedback</h3>
-        <button id="close-feedback-modal-btn" style="background: none; border: none; color: white; cursor: pointer; font-size: 1.25rem;">✕</button>
+  <!-- Task completion modal -->
+  <div id="feedback-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
+    <div class="w-full max-w-lg rounded-3xl border border-line bg-tile shadow-2xl">
+      <div class="flex items-center justify-between border-b border-line p-5">
+        <h3 id="modal-heading" class="tile-title">Task completed</h3>
+        <button id="close-feedback-modal-btn" class="rounded-lg px-2 py-1 text-zinc-400 hover:text-white" aria-label="Close">✕</button>
       </div>
-      <div class="modal-body">
-        <p id="modal-task-title" style="font-weight: 600; font-size: 1rem; color: white; margin-bottom: 0.5rem;"></p>
-        <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 1rem;">
-          How did this task go? Your feedback refines the AI's future time allocations and energy matching.
-        </p>
+      <div class="p-5">
+        <p id="modal-task-title" class="mb-1 font-medium text-zinc-100"></p>
+        <p class="mb-4 text-sm text-zinc-500">Your feedback sharpens future time estimates and energy matching.</p>
 
-        <div class="form-group">
-          <label for="modal-actual-minutes">Actual Minutes Spent</label>
-          <input type="number" id="modal-actual-minutes" class="form-control" value="45" min="5" max="480">
+        <label for="modal-actual-minutes" class="field-label">Actual minutes spent</label>
+        <input type="number" id="modal-actual-minutes" class="form-control" value="45" min="5" max="480">
+
+        <span class="field-label mt-4">How did the timing feel?</span>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="feedback-btn active" data-rating="JUST_RIGHT">✨ Just right</div>
+          <div class="feedback-btn" data-rating="FELT_RUSHED">⏳ Felt rushed</div>
+          <div class="feedback-btn" data-rating="TOOK_LONGER">📈 Took longer</div>
+          <div class="feedback-btn" data-rating="EASY_FAST">⚡ Finished early</div>
         </div>
 
-        <div class="form-group">
-          <label>How did the timing feel?</label>
-          <div class="feedback-options">
-            <div class="feedback-btn active" data-rating="JUST_RIGHT">✨ Spot on / Perfect</div>
-            <div class="feedback-btn" data-rating="FELT_RUSHED">⏳ Felt Rushed</div>
-            <div class="feedback-btn" data-rating="TOOK_LONGER">📈 Took Longer</div>
-            <div class="feedback-btn" data-rating="EASY_FAST">⚡ Finished Early</div>
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label for="modal-notes">Optional Notes</label>
-          <input type="text" id="modal-notes" class="form-control" placeholder="e.g. Interrupted by urgent phone call">
-        </div>
+        <label for="modal-notes" class="field-label mt-4">Notes (optional)</label>
+        <input type="text" id="modal-notes" class="form-control" placeholder="e.g. Interrupted by an urgent call">
       </div>
-      <div class="modal-footer">
-        <button id="save-feedback-btn" class="btn-primary">Save & Train AI</button>
+      <div class="flex justify-end border-t border-line p-4">
+        <button id="save-feedback-btn" class="btn-primary">Save feedback</button>
       </div>
     </div>
   </div>
