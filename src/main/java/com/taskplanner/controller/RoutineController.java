@@ -61,16 +61,7 @@ public class RoutineController {
         RoutineExtractionResult result = parserService.parseRoutine(request.getFormat(), request.getContent());
 
         if (request.isAutoApplyToProfile() && result.getExtractedAnchors() != null && !result.getExtractedAnchors().isEmpty()) {
-            profileService.replaceAllAnchors(result.getExtractedAnchors());
-            UserProfile p = profileService.getProfile();
-            if (result.getDetectedWakeTime() != null) p.setWakeTime(result.getDetectedWakeTime());
-            if (result.getDetectedSleepTime() != null) p.setSleepTime(result.getDetectedSleepTime());
-            if (result.getSuggestedPeakHours() != null && !result.getSuggestedPeakHours().isEmpty()) {
-                p.setPeakCognitiveHours(result.getSuggestedPeakHours());
-            }
-            if (result.getExtractedObservations() != null && !result.getExtractedObservations().isEmpty()) {
-                p.getLearnedInsights().addAll(result.getExtractedObservations());
-            }
+            profileService.applyRoutineExtraction(result);
         }
 
         return ResponseEntity.ok(result);

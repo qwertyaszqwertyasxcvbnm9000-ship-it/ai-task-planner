@@ -20,14 +20,28 @@ public class TaskService {
     private final UserProfileService profileService;
     private final BehavioralEngine behavioralEngine;
     private final OpenSourceAiService aiService;
+    private final AppStateStorageService storageService;
 
     public TaskService(UserProfileService profileService,
                        BehavioralEngine behavioralEngine,
-                       OpenSourceAiService aiService) {
+                       OpenSourceAiService aiService,
+                       AppStateStorageService storageService) {
         this.profileService = profileService;
         this.behavioralEngine = behavioralEngine;
         this.aiService = aiService;
-        initSampleTasks();
+        this.storageService = storageService;
+
+        List<Task> loadedTasks = storageService.getLoadedTasks();
+        if (loadedTasks != null) {
+            for (Task t : loadedTasks) {
+                if (t.getId() != null) {
+                    tasksMap.put(t.getId(), t);
+                }
+            }
+        } else {
+            initSampleTasks();
+            storageService.saveTasksAndProfile(getAllTasks(), profileService.getProfile());
+        }
     }
 
     private void initSampleTasks() {
@@ -119,11 +133,16 @@ public class TaskService {
             task.setEnergyDemand(task.getCategory().getTypicalEnergy());
         }
         tasksMap.put(task.getId(), task);
+        storageService.saveTasks(getAllTasks());
         return task;
     }
 
     public boolean deleteTask(String id) {
-        return tasksMap.remove(id) != null;
+        boolean removed = tasksMap.remove(id) != null;
+        if (removed) {
+            storageService.saveTasks(getAllTasks());
+        }
+        return removed;
     }
 
     public SchedulePlan scheduleDay(LocalDate date, ScheduleRequest request) {
@@ -142,6 +161,7 @@ public class TaskService {
             for (Task t : plan.getScheduledTasks()) {
                 tasksMap.put(t.getId(), t);
             }
+            storageService.saveTasks(getAllTasks());
         }
 
         return plan;
@@ -177,6 +197,7 @@ public class TaskService {
 
         // Trigger AI / statistical behavioral learning
         behavioralEngine.recordTaskCompletion(profileService.getProfile(), task);
+        storageService.saveTasksAndProfile(getAllTasks(), profileService.getProfile());
 
         return task;
     }

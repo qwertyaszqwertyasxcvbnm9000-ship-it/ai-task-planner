@@ -1,5 +1,6 @@
 target/
 .m2/
+data/
 *.class
 *.log
 .DS_Store

@@ -1,5 +1,6 @@
 package com.taskplanner.service;
 
+import com.taskplanner.dto.RoutineExtractionResult;
 import com.taskplanner.model.Enums;
 import com.taskplanner.model.RoutineAnchor;
 import com.taskplanner.model.UserProfile;
@@ -14,10 +15,29 @@ public class UserProfileService {
 
     private final UserProfile userProfile;
     private final Map<String, RoutineAnchor> anchorsMap = new ConcurrentHashMap<>();
+    private final AppStateStorageService storageService;
 
-    public UserProfileService() {
-        this.userProfile = new UserProfile();
-        initDefaultAnchors();
+    public UserProfileService(AppStateStorageService storageService) {
+        this.storageService = storageService;
+        UserProfile loadedProfile = storageService.getLoadedProfile();
+        List<RoutineAnchor> loadedAnchors = storageService.getLoadedAnchors();
+
+        if (loadedProfile != null) {
+            this.userProfile = loadedProfile;
+        } else {
+            this.userProfile = new UserProfile();
+        }
+
+        if (loadedAnchors != null) {
+            for (RoutineAnchor a : loadedAnchors) {
+                if (a.getId() != null) {
+                    anchorsMap.put(a.getId(), a);
+                }
+            }
+        } else {
+            initDefaultAnchors();
+            persist();
+        }
     }
 
     private void initDefaultAnchors() {
@@ -41,8 +61,9 @@ public class UserProfileService {
         if (updated.getSleepTime() != null) userProfile.setSleepTime(updated.getSleepTime());
         if (updated.getPreferredLunchTime() != null) userProfile.setPreferredLunchTime(updated.getPreferredLunchTime());
         if (updated.getChronotype() != null) userProfile.setChronotype(updated.getChronotype());
-        if (updated.getDefaultBufferMinutes() > 0) userProfile.setDefaultBufferMinutes(updated.getDefaultBufferMinutes());
+        if (updated.getDefaultBufferMinutes() >= 0) userProfile.setDefaultBufferMinutes(updated.getDefaultBufferMinutes());
         if (updated.getPeakCognitiveHours() != null) userProfile.setPeakCognitiveHours(updated.getPeakCognitiveHours());
+        persist();
         return userProfile;
     }
 
@@ -57,11 +78,16 @@ public class UserProfileService {
             anchor.setId(UUID.randomUUID().toString());
         }
         anchorsMap.put(anchor.getId(), anchor);
+        persist();
         return anchor;
     }
 
     public boolean deleteAnchor(String id) {
-        return anchorsMap.remove(id) != null;
+        boolean removed = anchorsMap.remove(id) != null;
+        if (removed) {
+            persist();
+        }
+        return removed;
     }
 
     public void replaceAllAnchors(List<RoutineAnchor> newAnchors) {
@@ -74,5 +100,35 @@ public class UserProfileService {
                 anchorsMap.put(a.getId(), a);
             }
         }
+        persist();
+    }
+
+    /**
+     * Applies extracted routine boundaries and anchors to the profile and persists atomically.
+     */
+    public void applyRoutineExtraction(RoutineExtractionResult result) {
+        if (result == null || result.getExtractedAnchors() == null || result.getExtractedAnchors().isEmpty()) {
+            return;
+        }
+        anchorsMap.clear();
+        for (RoutineAnchor a : result.getExtractedAnchors()) {
+            if (a.getId() == null || a.getId().isEmpty()) {
+                a.setId(UUID.randomUUID().toString());
+            }
+            anchorsMap.put(a.getId(), a);
+        }
+        if (result.getDetectedWakeTime() != null) userProfile.setWakeTime(result.getDetectedWakeTime());
+        if (result.getDetectedSleepTime() != null) userProfile.setSleepTime(result.getDetectedSleepTime());
+        if (result.getSuggestedPeakHours() != null && !result.getSuggestedPeakHours().isEmpty()) {
+            userProfile.setPeakCognitiveHours(result.getSuggestedPeakHours());
+        }
+        if (result.getExtractedObservations() != null && !result.getExtractedObservations().isEmpty()) {
+            userProfile.getLearnedInsights().addAll(result.getExtractedObservations());
+        }
+        persist();
+    }
+
+    public void persist() {
+        storageService.saveProfileAndAnchors(userProfile, getRoutineAnchors());
     }
 }
