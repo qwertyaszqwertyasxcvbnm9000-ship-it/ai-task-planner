@@ -1,14 +1,18 @@
 // AuraRoutine Frontend Application
 document.addEventListener('DOMContentLoaded', () => {
   const state = {
-    selectedDate: new Date().toISOString().split('T')[0],
+    selectedDate: getTodayLocalDate(),
     tasks: [],
     anchors: [],
     profile: null,
     habitDrift: null,
     aiStatus: null,
     activeFeedbackTaskId: null,
-    selectedFeedbackRating: 'JUST_RIGHT'
+    activeFeedbackCheckbox: null,
+    selectedFeedbackRating: 'JUST_RIGHT',
+    compactEmptyHours: false,
+    hideCompletedTasks: false,
+    uploadedFormatHint: 'AUTO'
   };
 
   // DOM Elements
@@ -19,37 +23,73 @@ document.addEventListener('DOMContentLoaded', () => {
   const exportIcsBtn = document.getElementById('export-ics-btn');
   const aiStatusBadge = document.getElementById('ai-status-badge');
   const aiModelLabel = document.getElementById('ai-model-label');
+  const openSettingsBtn = document.getElementById('open-settings-btn');
   const newTaskForm = document.getElementById('new-task-form');
+  const unscheduledQueue = document.getElementById('unscheduled-queue');
   const timelineScroll = document.getElementById('timeline-scroll-container');
   const timelineDateTitle = document.getElementById('timeline-date-title');
   const timelineSubtitle = document.getElementById('timeline-subtitle');
   const overallAlignmentBadge = document.getElementById('overall-alignment-badge');
+  const toggleCompactBtn = document.getElementById('toggle-compact-btn');
+  const toggleHideCompletedBtn = document.getElementById('toggle-hide-completed-btn');
+
+  // Anchors DOM
   const anchorsList = document.getElementById('anchors-list');
+  const addAnchorToggleBtn = document.getElementById('add-anchor-toggle-btn');
+  const customAnchorForm = document.getElementById('custom-anchor-form');
+  const cancelAnchorBtn = document.getElementById('cancel-anchor-btn');
+
+  // Analytics DOM
   const circadianChart = document.getElementById('circadian-chart');
   const chronotypeBadge = document.getElementById('chronotype-badge');
+  const profileWindowSummary = document.getElementById('profile-window-summary');
   const multipliersList = document.getElementById('multipliers-list');
   const metricDriftPct = document.getElementById('metric-drift-pct');
   const metricAccuracyPct = document.getElementById('metric-accuracy-pct');
   const habitInsightsContainer = document.getElementById('habit-insights-container');
+
+  // Routine Upload DOM
   const routineUploadText = document.getElementById('routine-upload-text');
+  const routineFileInput = document.getElementById('routine-file-input');
+  const routineDropzone = document.getElementById('routine-dropzone');
+  const dropzoneLabel = document.getElementById('dropzone-label');
   const submitRoutineUploadBtn = document.getElementById('submit-routine-upload-btn');
   const loadSampleRoutineBtn = document.getElementById('load-sample-routine-btn');
   const loadSampleTextBtn = document.getElementById('load-sample-text-btn');
 
-  // Modal elements
+  // Feedback Modal DOM
   const feedbackModal = document.getElementById('feedback-modal');
   const modalTaskTitle = document.getElementById('modal-task-title');
   const modalActualMinutes = document.getElementById('modal-actual-minutes');
   const modalNotes = document.getElementById('modal-notes');
   const closeFeedbackModalBtn = document.getElementById('close-feedback-modal-btn');
+  const cancelFeedbackBtn = document.getElementById('cancel-feedback-btn');
   const saveFeedbackBtn = document.getElementById('save-feedback-btn');
   const feedbackOptionBtns = document.querySelectorAll('.feedback-btn');
+
+  // Settings Modal DOM
+  const settingsModal = document.getElementById('settings-modal');
+  const settingsForm = document.getElementById('settings-form');
+  const closeSettingsModalBtn = document.getElementById('close-settings-modal-btn');
+  const cancelSettingsBtn = document.getElementById('cancel-settings-btn');
+  const settingWakeTime = document.getElementById('setting-wake-time');
+  const settingSleepTime = document.getElementById('setting-sleep-time');
+  const settingChronotype = document.getElementById('setting-chronotype');
+  const settingBufferMins = document.getElementById('setting-buffer-mins');
+  const settingOllamaModel = document.getElementById('setting-ollama-model');
+  const settingOllamaUrl = document.getElementById('setting-ollama-url');
 
   // Initialize
   dateInput.value = state.selectedDate;
   updateExportLink();
   initEventListeners();
   loadAll();
+
+  function getTodayLocalDate() {
+    const now = new Date();
+    const offsetMs = now.getTimezoneOffset() * 60000;
+    return new Date(now.getTime() - offsetMs).toISOString().split('T')[0];
+  }
 
   function initEventListeners() {
     dateInput.addEventListener('change', (e) => {
@@ -60,11 +100,40 @@ document.addEventListener('DOMContentLoaded', () => {
 
     prevDayBtn.addEventListener('click', () => shiftDate(-1));
     nextDayBtn.addEventListener('click', () => shiftDate(1));
-
     smartScheduleBtn.addEventListener('click', handleSmartSchedule);
     newTaskForm.addEventListener('submit', handleCreateTask);
 
+    // Timeline view toggles
+    toggleCompactBtn.addEventListener('click', () => {
+      state.compactEmptyHours = !state.compactEmptyHours;
+      toggleCompactBtn.classList.toggle('active', state.compactEmptyHours);
+      renderTimeline();
+    });
+
+    toggleHideCompletedBtn.addEventListener('click', () => {
+      state.hideCompletedTasks = !state.hideCompletedTasks;
+      toggleHideCompletedBtn.classList.toggle('active', state.hideCompletedTasks);
+      renderTimeline();
+    });
+
+    // Custom routine anchor inline form
+    addAnchorToggleBtn.addEventListener('click', () => {
+      const hidden = customAnchorForm.classList.toggle('hidden');
+      if (!hidden) {
+        document.getElementById('anchor-name').focus();
+      }
+    });
+
+    cancelAnchorBtn.addEventListener('click', () => {
+      customAnchorForm.classList.add('hidden');
+      customAnchorForm.reset();
+    });
+
+    customAnchorForm.addEventListener('submit', handleCreateAnchor);
+
+    // Routine samples & drag/drop upload
     loadSampleRoutineBtn.addEventListener('click', () => {
+      state.uploadedFormatHint = 'CSV';
       routineUploadText.value =
 `Name,StartTime,EndTime,Category,Flexible
 Morning Walk & Hydration,06:30,07:15,HEALTH_FITNESS,false
@@ -77,6 +146,7 @@ Night Reading & Sleep,22:45,23:30,REST_LEISURE,false`;
     });
 
     loadSampleTextBtn.addEventListener('click', () => {
+      state.uploadedFormatHint = 'TEXT';
       routineUploadText.value =
 `Here is my typical weekday routine:
 I usually wake up around 6:45 AM and prepare coffee.
@@ -88,11 +158,40 @@ Evening workout or family walk around 6:00 PM.
 Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     });
 
+    routineUploadText.addEventListener('input', () => {
+      state.uploadedFormatHint = 'AUTO';
+    });
+
+    routineFileInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        readRoutineFile(e.target.files[0]);
+      }
+    });
+
+    routineDropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      routineDropzone.classList.add('dragover');
+    });
+
+    routineDropzone.addEventListener('dragleave', () => {
+      routineDropzone.classList.remove('dragover');
+    });
+
+    routineDropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      routineDropzone.classList.remove('dragover');
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+        readRoutineFile(e.dataTransfer.files[0]);
+      }
+    });
+
     submitRoutineUploadBtn.addEventListener('click', handleRoutineUpload);
 
-    // Modal events
-    closeFeedbackModalBtn.addEventListener('click', () => {
-      feedbackModal.classList.remove('active');
+    // Feedback Modal events
+    closeFeedbackModalBtn.addEventListener('click', cancelFeedbackModal);
+    cancelFeedbackBtn.addEventListener('click', cancelFeedbackModal);
+    feedbackModal.addEventListener('click', (e) => {
+      if (e.target === feedbackModal) cancelFeedbackModal();
     });
 
     feedbackOptionBtns.forEach(btn => {
@@ -104,12 +203,38 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     });
 
     saveFeedbackBtn.addEventListener('click', handleSaveFeedback);
+
+    // Settings Modal events
+    openSettingsBtn.addEventListener('click', openSettingsModal);
+    aiStatusBadge.addEventListener('click', openSettingsModal);
+    closeSettingsModalBtn.addEventListener('click', () => settingsModal.classList.remove('active'));
+    cancelSettingsBtn.addEventListener('click', () => settingsModal.classList.remove('active'));
+    settingsModal.addEventListener('click', (e) => {
+      if (e.target === settingsModal) settingsModal.classList.remove('active');
+    });
+    settingsForm.addEventListener('submit', handleSaveSettings);
+  }
+
+  function readRoutineFile(file) {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      routineUploadText.value = ev.target.result || '';
+      const nameLower = file.name.toLowerCase();
+      if (nameLower.endsWith('.csv')) state.uploadedFormatHint = 'CSV';
+      else if (nameLower.endsWith('.json')) state.uploadedFormatHint = 'JSON';
+      else if (nameLower.endsWith('.ics')) state.uploadedFormatHint = 'ICS';
+      else state.uploadedFormatHint = 'AUTO';
+
+      dropzoneLabel.innerHTML = `Loaded <strong class="text-sun">${escapeHtml(file.name)}</strong> — ready to analyze`;
+      showToast(`Loaded ${file.name}. Click "Analyze & Learn Routine" to apply.`);
+    };
+    reader.readAsText(file);
   }
 
   function shiftDate(days) {
-    const d = new Date(state.selectedDate);
-    d.setDate(d.getDate() + days);
-    state.selectedDate = d.toISOString().split('T')[0];
+    const [y, m, d] = state.selectedDate.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + days));
+    state.selectedDate = dt.toISOString().split('T')[0];
     dateInput.value = state.selectedDate;
     updateExportLink();
     loadTasks();
@@ -127,6 +252,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       loadTasks(),
       loadHabitDrift()
     ]);
+    renderHabitDrift();
   }
 
   async function checkAiStatus() {
@@ -139,11 +265,11 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       if (data.ollamaAvailable) {
         dot.className = 'status-dot';
         aiModelLabel.textContent = `Ollama: ${data.activeModel}`;
-        aiStatusBadge.title = `Connected to local open-source LLM (${data.activeModel})`;
+        aiStatusBadge.title = `Connected to local open-source LLM (${data.activeModel}) — click to configure`;
       } else {
         dot.className = 'status-dot offline';
         aiModelLabel.textContent = 'Java Heuristics Engine';
-        aiStatusBadge.title = 'Pure Java Circadian Engine active. (Start Ollama for neural mode)';
+        aiStatusBadge.title = 'Pure Java Circadian Engine active — click to configure Ollama';
       }
     } catch (err) {
       console.warn('AI Status check error', err);
@@ -156,8 +282,15 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       state.profile = await res.json();
       renderCircadianChart();
       renderMultipliers();
+      renderHabitDrift();
       if (state.profile.chronotype) {
         chronotypeBadge.textContent = state.profile.chronotype;
+      }
+      if (profileWindowSummary && state.profile) {
+        const wake = state.profile.wakeTime || '07:00';
+        const sleep = state.profile.sleepTime || '23:00';
+        const buf = state.profile.defaultBufferMinutes ?? 15;
+        profileWindowSummary.textContent = `Wake ${wake} • Sleep ${sleep} • ${buf}m buffer`;
       }
     } catch (err) {
       console.error('Failed to load profile', err);
@@ -198,7 +331,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
   function renderAnchors() {
     anchorsList.innerHTML = '';
     if (!state.anchors || state.anchors.length === 0) {
-      anchorsList.innerHTML = '<p style="font-size: 0.8rem; color: var(--text-dim);">No routine anchors defined.</p>';
+      anchorsList.innerHTML = '<p class="text-xs text-zinc-500">No routine anchors defined.</p>';
       return;
     }
 
@@ -206,45 +339,142 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       const item = document.createElement('div');
       item.className = 'anchor-item';
       item.innerHTML = `
-        <div>
-          <strong style="color: white;">${escapeHtml(a.name)}</strong>
-          <div style="font-size: 0.72rem; color: var(--text-dim);">${a.category || 'ROUTINE'} ${a.flexible ? '(Flexible)' : '(Fixed)'}</div>
+        <div class="min-w-0 flex-1">
+          <strong class="block truncate font-medium text-zinc-100">${escapeHtml(a.name)}</strong>
+          <div class="text-xs text-zinc-500">${escapeHtml(a.category || 'ROUTINE')} • ${a.flexible ? 'Flexible' : 'Fixed'}</div>
         </div>
-        <span class="anchor-time">${a.startTime} - ${a.endTime}</span>
+        <div class="flex shrink-0 items-center gap-2">
+          <span class="anchor-time">${escapeHtml(a.startTime)} - ${escapeHtml(a.endTime)}</span>
+          <button type="button" class="delete-anchor-btn rounded-lg px-1.5 py-0.5 text-xs text-zinc-500 transition hover:bg-white/5 hover:text-rose-400" data-id="${escapeHtml(a.id)}" title="Remove anchor" aria-label="Remove anchor">✕</button>
+        </div>
       `;
+
+      const delBtn = item.querySelector('.delete-anchor-btn');
+      delBtn.addEventListener('click', () => handleDeleteAnchor(a.id));
       anchorsList.appendChild(item);
+    });
+  }
+
+  function getActiveDayOfWeekName(dateStr) {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dayIdx = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    return ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'][dayIdx];
+  }
+
+  function renderUnscheduledQueue(unscheduledTasks) {
+    if (!unscheduledTasks || unscheduledTasks.length === 0) {
+      unscheduledQueue.classList.add('hidden');
+      unscheduledQueue.innerHTML = '';
+      return;
+    }
+
+    unscheduledQueue.classList.remove('hidden');
+    unscheduledQueue.innerHTML = `
+      <div class="mb-2 flex items-center justify-between">
+        <span class="text-xs font-semibold uppercase tracking-wider text-sun">Unscheduled / Pending Queue (${unscheduledTasks.length})</span>
+        <span class="text-xs text-zinc-500">Click "Smart Schedule Day" to place on timeline</span>
+      </div>
+      <div class="flex flex-col gap-1.5" id="unscheduled-queue-items"></div>
+    `;
+
+    const listEl = unscheduledQueue.querySelector('#unscheduled-queue-items');
+    unscheduledTasks.forEach(t => {
+      const row = document.createElement('div');
+      row.className = 'flex items-center justify-between gap-2 rounded-xl border border-line bg-tile px-3 py-2 text-xs';
+      const isRescheduled = t.status === 'RESCHEDULED';
+      row.innerHTML = `
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2">
+            <span class="truncate font-medium text-zinc-100">${escapeHtml(t.title)}</span>
+            <span class="badge ${getCategoryBadgeClass(t.category)}">${escapeHtml(t.category || 'DEEP_WORK')}</span>
+            ${isRescheduled ? '<span class="badge bg-rose-500/15 text-rose-300">Overflow</span>' : ''}
+          </div>
+          <div class="mt-0.5 text-[11px] text-zinc-500">
+            ${t.estimatedMinutes}m • Priority: ${escapeHtml(t.priority || 'MEDIUM')} • Load: ${escapeHtml(t.energyDemand || 'MEDIUM')}
+            ${t.reasoning ? ` • <span class="text-sun">${escapeHtml(t.reasoning)}</span>` : ''}
+          </div>
+        </div>
+        <button type="button" class="delete-task-btn rounded-lg px-2 py-1 text-zinc-500 transition hover:bg-white/5 hover:text-rose-400" title="Delete task" aria-label="Delete task">✕</button>
+      `;
+      row.querySelector('.delete-task-btn').addEventListener('click', () => handleDeleteTask(t.id));
+      listEl.appendChild(row);
     });
   }
 
   function renderTimeline() {
     timelineScroll.innerHTML = '';
 
-    // Calculate wake & sleep range, default 07:00 to 23:00
     let startHour = 7;
     let endHour = 23;
     if (state.profile && state.profile.wakeTime) {
-      startHour = Math.max(0, parseInt(state.profile.wakeTime.split(':')[0]));
+      startHour = Math.max(0, parseInt(state.profile.wakeTime.split(':')[0], 10));
     }
     if (state.profile && state.profile.sleepTime) {
-      endHour = Math.min(24, parseInt(state.profile.sleepTime.split(':')[0]) + 1);
+      endHour = Math.min(23, parseInt(state.profile.sleepTime.split(':')[0], 10));
     }
 
-    // Check overall scheduled status
-    let scheduledCount = 0;
-    state.tasks.forEach(t => {
-      if (t.scheduledStartTime) scheduledCount++;
-    });
+    const activeDow = getActiveDayOfWeekName(state.selectedDate);
+    const activeAnchors = (state.anchors || []).filter(a =>
+      !a.daysOfWeek || a.daysOfWeek.length === 0 || a.daysOfWeek.includes(activeDow)
+    );
 
-    if (scheduledCount === 0 && state.tasks.length > 0) {
+    const visibleTasks = (state.tasks || []).filter(t =>
+      !(state.hideCompletedTasks && t.status === 'COMPLETED')
+    );
+
+    const unscheduledTasks = visibleTasks.filter(t => !t.scheduledStartTime || t.status === 'RESCHEDULED');
+    const scheduledTasks = visibleTasks.filter(t => t.scheduledStartTime && t.status !== 'RESCHEDULED');
+
+    renderUnscheduledQueue(unscheduledTasks);
+
+    const totalScheduledAll = (state.tasks || []).filter(t => t.scheduledStartTime && t.status !== 'RESCHEDULED').length;
+    if (totalScheduledAll === 0 && (state.tasks || []).length > 0) {
       timelineSubtitle.textContent = `${state.tasks.length} pending tasks need AI scheduling. Click "Smart Schedule Day".`;
     } else {
-      timelineSubtitle.textContent = `${scheduledCount} tasks time-blocked around routine anchors.`;
+      timelineSubtitle.textContent = `${totalScheduledAll} tasks time-blocked around ${activeAnchors.length} routine anchors.`;
     }
 
-    for (let h = startHour; h <= endHour; h++) {
-      const hourStr = h < 10 ? `0${h}:00` : `${h}:00`;
-      const nextHourStr = (h + 1) < 10 ? `0${h + 1}:00` : `${h + 1}:00`;
+    const isToday = state.selectedDate === getTodayLocalDate();
+    const now = new Date();
+    const currentHour = now.getHours();
+    const currentMinuteStr = `${String(currentHour).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
+    let emptyRunStart = null;
+    let emptyRunEnd = null;
+
+    const flushEmptyRun = () => {
+      if (emptyRunStart === null) return;
+      const hoursCount = emptyRunEnd - emptyRunStart + 1;
+      const startLabel = `${String(emptyRunStart).padStart(2, '0')}:00`;
+      const endLabel = `${String(emptyRunEnd + 1).padStart(2, '0')}:00`;
+      const gapBar = document.createElement('div');
+      gapBar.className = 'flex items-center justify-between border-t border-line/70 py-2 text-xs text-zinc-500';
+      gapBar.innerHTML = `
+        <span class="w-14 shrink-0">${startLabel}</span>
+        <span class="flex-1 rounded-lg border border-dashed border-line/80 bg-ink/40 px-3 py-1.5 text-zinc-500">
+          ${startLabel} – ${endLabel} • ${hoursCount}h free window
+        </span>
+      `;
+      timelineScroll.appendChild(gapBar);
+      emptyRunStart = null;
+      emptyRunEnd = null;
+    };
+
+    for (let h = startHour; h <= endHour; h++) {
+      const hourAnchors = activeAnchors.filter(a => a.startTime && isTimeInHour(a.startTime, h));
+      const hourTasks = scheduledTasks.filter(t => isTimeInHour(t.scheduledStartTime, h));
+      const hasCurrentTimeMarker = isToday && h === currentHour;
+      const isEmptyHour = hourAnchors.length === 0 && hourTasks.length === 0 && !hasCurrentTimeMarker;
+
+      if (state.compactEmptyHours && isEmptyHour) {
+        if (emptyRunStart === null) emptyRunStart = h;
+        emptyRunEnd = h;
+        continue;
+      }
+
+      flushEmptyRun();
+
+      const hourStr = `${String(h).padStart(2, '0')}:00`;
       const slotRow = document.createElement('div');
       slotRow.className = 'timeline-hour-slot';
 
@@ -255,71 +485,87 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       const content = document.createElement('div');
       content.className = 'hour-content';
 
-      // 1. Routine anchors falling in this hour
-      state.anchors.forEach(a => {
-        if (a.startTime && isTimeInHour(a.startTime, h)) {
-          const aBlock = document.createElement('div');
-          aBlock.className = 'task-block anchor';
-          aBlock.innerHTML = `
-            <div class="task-top">
-              <span class="task-title" style="color: #5cd6c8;">⚓ ${escapeHtml(a.name)}</span>
-              <span class="badge" style="background: rgba(92, 214, 200, 0.15); color: #5cd6c8;">Fixed Routine</span>
-            </div>
-            <div class="task-meta">
-              <span class="task-time-range">${a.startTime} - ${a.endTime}</span>
-              <span>Non-negotiable</span>
-            </div>
-          `;
-          content.appendChild(aBlock);
-        }
+      if (hasCurrentTimeMarker) {
+        const nowLine = document.createElement('div');
+        nowLine.className = 'flex items-center gap-2 py-0.5';
+        nowLine.innerHTML = `
+          <span class="rounded-full bg-sun px-2 py-0.5 text-[10px] font-semibold text-ink">NOW ${currentMinuteStr}</span>
+          <div class="h-px flex-1 bg-sun/60"></div>
+        `;
+        content.appendChild(nowLine);
+      }
+
+      hourAnchors.forEach(a => {
+        const aBlock = document.createElement('div');
+        aBlock.className = 'task-block anchor';
+        aBlock.innerHTML = `
+          <div class="task-top">
+            <span class="task-title text-lagoon">⚓ ${escapeHtml(a.name)}</span>
+            <span class="badge bg-lagoon/15 text-lagoon">${a.flexible ? 'Flexible Routine' : 'Fixed Routine'}</span>
+          </div>
+          <div class="task-meta">
+            <span>${escapeHtml(a.startTime)} - ${escapeHtml(a.endTime)}</span>
+            <span>${a.flexible ? 'Adjustable' : 'Non-negotiable'}</span>
+          </div>
+        `;
+        content.appendChild(aBlock);
       });
 
-      // 2. Scheduled Tasks in this hour
-      state.tasks.forEach(t => {
-        if (t.scheduledStartTime && isTimeInHour(t.scheduledStartTime, h)) {
-          const tBlock = document.createElement('div');
-          const isCompleted = t.status === 'COMPLETED';
-          tBlock.className = `task-block ${isCompleted ? 'completed' : ''}`;
+      hourTasks.forEach(t => {
+        const tBlock = document.createElement('div');
+        const isCompleted = t.status === 'COMPLETED';
+        tBlock.className = `task-block ${isCompleted ? 'completed' : ''}`;
 
-          const catClass = getCategoryBadgeClass(t.category);
-          const energyBadge = t.energyDemand === 'HIGH'
-            ? '<span class="badge" style="background: rgba(244, 63, 94, 0.2); color: #fb7185;">🔥 High Energy</span>'
-            : (t.energyDemand === 'LOW'
-                ? '<span class="badge" style="background: rgba(16, 185, 129, 0.2); color: #34d399;">🌱 Low Energy</span>'
-                : '<span class="badge" style="background: rgba(99, 102, 241, 0.2); color: #818cf8;">⚡ Balanced</span>');
+        const catClass = getCategoryBadgeClass(t.category);
+        const energyBadge = getEnergyBadgeHtml(t.energyDemand);
+        const priorityColor = t.priority === 'HIGH' ? 'text-rose-300' : (t.priority === 'LOW' ? 'text-zinc-500' : 'text-zinc-400');
 
-          tBlock.innerHTML = `
-            <div class="task-top">
-              <div style="display: flex; align-items: center; gap: 0.5rem;">
-                <input type="checkbox" class="task-complete-check" data-id="${t.id}" ${isCompleted ? 'checked disabled' : ''}>
-                <span class="task-title">${escapeHtml(t.title)}</span>
-              </div>
-              <div class="task-badges">
-                <span class="badge ${catClass}">${t.category || 'DEEP_WORK'}</span>
-                ${energyBadge}
-              </div>
+        tBlock.innerHTML = `
+          <div class="task-top">
+            <div class="flex min-w-0 items-center gap-2">
+              <input type="checkbox" class="task-complete-check" data-id="${escapeHtml(t.id)}" ${isCompleted ? 'checked disabled' : ''}>
+              <span class="task-title truncate">${escapeHtml(t.title)}</span>
             </div>
-            <div class="task-meta">
-              <span class="task-time-range">${t.scheduledStartTime} - ${t.scheduledEndTime || '--'} (${t.estimatedMinutes}m)</span>
-              <span style="font-weight: 500; color: ${t.priority === 'HIGH' ? '#f43f5e' : '#94a3b8'};">Priority: ${t.priority}</span>
+            <div class="task-badges shrink-0">
+              <span class="badge ${catClass}">${escapeHtml(t.category || 'DEEP_WORK')}</span>
+              ${energyBadge}
+              <button type="button" class="delete-task-btn rounded-lg px-1.5 py-0.5 text-xs text-zinc-500 transition hover:bg-white/5 hover:text-rose-400" title="Delete task" aria-label="Delete task">✕</button>
             </div>
-            ${t.reasoning ? `<div class="ai-reasoning-tag"><span>🤖</span> ${escapeHtml(t.reasoning)}</div>` : ''}
-          `;
+          </div>
+          <div class="task-meta">
+            <span>${escapeHtml(t.scheduledStartTime)} - ${escapeHtml(t.scheduledEndTime || '--')} (${t.actualMinutes || t.estimatedMinutes}m)</span>
+            <span class="font-medium ${priorityColor}">Priority: ${escapeHtml(t.priority || 'MEDIUM')}</span>
+          </div>
+          ${t.reasoning ? `<div class="ai-reasoning-tag"><span>🤖</span><span>${escapeHtml(t.reasoning)}</span></div>` : ''}
+        `;
 
-          // Completion click handler
-          const check = tBlock.querySelector('.task-complete-check');
-          if (check && !isCompleted) {
-            check.addEventListener('change', () => openFeedbackModal(t));
-          }
-
-          content.appendChild(tBlock);
+        const check = tBlock.querySelector('.task-complete-check');
+        if (check && !isCompleted) {
+          check.addEventListener('change', () => openFeedbackModal(t, check));
         }
+
+        const delBtn = tBlock.querySelector('.delete-task-btn');
+        delBtn.addEventListener('click', () => handleDeleteTask(t.id));
+
+        content.appendChild(tBlock);
       });
 
       slotRow.appendChild(label);
       slotRow.appendChild(content);
       timelineScroll.appendChild(slotRow);
     }
+
+    flushEmptyRun();
+  }
+
+  function getEnergyBadgeHtml(demand) {
+    if (demand === 'HIGH') {
+      return '<span class="badge bg-rose-400/15 text-rose-300">High energy</span>';
+    }
+    if (demand === 'LOW') {
+      return '<span class="badge bg-emerald-400/15 text-emerald-300">Low energy</span>';
+    }
+    return '<span class="badge bg-zinc-800 text-zinc-300">Balanced</span>';
   }
 
   function isTimeInHour(timeStr, hour) {
@@ -354,7 +600,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
       const barWrap = document.createElement('div');
       barWrap.className = 'chart-bar-wrap';
-      barWrap.title = `${h}:00 - Cognitive Energy: ${pct}%`;
+      barWrap.title = `${String(h).padStart(2, '0')}:00 — Cognitive Energy: ${pct}%`;
 
       const bar = document.createElement('div');
       bar.className = 'chart-bar';
@@ -383,74 +629,62 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     Object.keys(multipliers).forEach(cat => {
       const val = multipliers[cat];
       const diff = Math.round((val - 1.0) * 100);
-      let diffLabel = 'On Track (1.0x)';
-      let diffColor = 'var(--text-muted)';
+      let diffLabel = 'On track (1.0x)';
+      let diffClass = 'text-zinc-400';
       if (diff > 5) {
-        diffLabel = `+${diff}% buffer added (${val}x)`;
-        diffColor = '#f59e0b';
+        diffLabel = `+${diff}% buffer (${val}x)`;
+        diffClass = 'text-sun';
       } else if (diff < -5) {
-        diffLabel = `${diff}% quick pace (${val}x)`;
-        diffColor = '#10b981';
+        diffLabel = `${diff}% faster (${val}x)`;
+        diffClass = 'text-emerald-300';
       }
 
       const item = document.createElement('div');
-      item.style.display = 'flex';
-      item.style.justifyContent = 'space-between';
-      item.style.fontSize = '0.78rem';
-      item.style.marginBottom = '0.4rem';
-      item.style.padding = '0.3rem 0.5rem';
-      item.style.background = '#0d0f12';
-      item.style.borderRadius = '6px';
+      item.className = 'flex items-center justify-between rounded-xl border border-line bg-ink px-3 py-2 text-xs';
       item.innerHTML = `
-        <span style="color: white; font-weight: 500;">${cat}</span>
-        <span style="color: ${diffColor}; font-weight: 600;">${diffLabel}</span>
+        <span class="font-medium text-zinc-200">${escapeHtml(cat)}</span>
+        <span class="font-semibold ${diffClass}">${diffLabel}</span>
       `;
       multipliersList.appendChild(item);
     });
   }
 
   function renderHabitDrift() {
-    if (!state.habitDrift) return;
-
-    metricDriftPct.textContent = `${state.habitDrift.overallDriftPercentage || 0}%`;
-    if (state.habitDrift.overallDriftPercentage > 25) {
-      metricDriftPct.className = 'metric-val warn';
-    } else {
-      metricDriftPct.className = 'metric-val good';
+    if (state.habitDrift) {
+      metricDriftPct.textContent = `${state.habitDrift.overallDriftPercentage || 0}%`;
+      metricDriftPct.className = state.habitDrift.overallDriftPercentage > 25 ? 'metric-val warn' : 'metric-val good';
+      metricAccuracyPct.textContent = `${state.habitDrift.durationAccuracyPercentage || 100}%`;
     }
-
-    metricAccuracyPct.textContent = `${state.habitDrift.durationAccuracyPercentage || 100}%`;
 
     habitInsightsContainer.innerHTML = '';
+    const seen = new Set();
 
-    // Detected drifts
-    if (state.habitDrift.detectedDrifts) {
-      state.habitDrift.detectedDrifts.forEach(d => {
-        const item = document.createElement('div');
-        item.className = 'insight-item warn';
-        item.innerHTML = `<span>⚠️</span> <span>${escapeHtml(d)}</span>`;
-        habitInsightsContainer.appendChild(item);
-      });
+    const addInsight = (text, variant, icon) => {
+      if (!text || seen.has(text)) return;
+      seen.add(text);
+      const item = document.createElement('div');
+      item.className = `insight-item ${variant}`;
+      item.innerHTML = `<span>${icon}</span><span>${escapeHtml(text)}</span>`;
+      habitInsightsContainer.appendChild(item);
+    };
+
+    if (state.habitDrift) {
+      (state.habitDrift.detectedDrifts || []).forEach(d => addInsight(d, 'warn', '⚠️'));
+      (state.habitDrift.actionableRecommendations || []).forEach(r => addInsight(r, 'info', '💡'));
+      (state.habitDrift.strengthHabits || []).forEach(s => addInsight(s, 'success', '🌟'));
     }
 
-    // Actionable recommendations
-    if (state.habitDrift.actionableRecommendations) {
-      state.habitDrift.actionableRecommendations.forEach(r => {
-        const item = document.createElement('div');
-        item.className = 'insight-item';
-        item.innerHTML = `<span>💡</span> <span>${escapeHtml(r)}</span>`;
-        habitInsightsContainer.appendChild(item);
-      });
+    if (state.profile && state.profile.learnedInsights) {
+      state.profile.learnedInsights.forEach(i => addInsight(i, 'info', '🧠'));
     }
 
-    // Strength habits
-    if (state.habitDrift.strengthHabits) {
-      state.habitDrift.strengthHabits.forEach(s => {
-        const item = document.createElement('div');
-        item.className = 'insight-item success';
-        item.innerHTML = `<span>🌟</span> <span>${escapeHtml(s)}</span>`;
-        habitInsightsContainer.appendChild(item);
-      });
+    if (habitInsightsContainer.children.length === 0) {
+      habitInsightsContainer.innerHTML = `
+        <div class="insight-item md:col-span-2">
+          <span>✨</span>
+          <span class="text-zinc-400">Complete scheduled tasks and submit timing feedback to unlock personalized circadian and habit drift insights.</span>
+        </div>
+      `;
     }
   }
 
@@ -459,12 +693,16 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     smartScheduleBtn.innerHTML = '<span>⏳</span> Optimizing...';
 
     try {
+      const bufferMinutes = state.profile && state.profile.defaultBufferMinutes !== undefined
+        ? state.profile.defaultBufferMinutes
+        : 15;
+
       const res = await fetch('/api/tasks/schedule', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           date: state.selectedDate,
-          bufferMinutes: 15,
+          bufferMinutes,
           energyAware: true,
           autoExtendDuration: true
         })
@@ -482,7 +720,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       showToast(`Schedule generated by ${engineName}!`);
     } catch (err) {
       console.error('Schedule error', err);
-      alert('Failed to schedule tasks.');
+      showToast('Failed to schedule tasks.');
     } finally {
       smartScheduleBtn.disabled = false;
       smartScheduleBtn.innerHTML = '<span>✨</span> Smart Schedule Day';
@@ -500,36 +738,112 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     if (!title) return;
 
     try {
-      const payload = {
-        title,
-        category,
-        estimatedMinutes,
-        priority,
-        energyDemand,
-        scheduledDate: state.selectedDate
-      };
-
       const res = await fetch('/api/tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({
+          title,
+          category,
+          estimatedMinutes,
+          priority,
+          energyDemand,
+          scheduledDate: state.selectedDate
+        })
       });
 
       const savedTask = await res.json();
       state.tasks.push(savedTask);
       renderTimeline();
       document.getElementById('task-title').value = '';
-      showToast('Task added! Click "Smart Schedule Day" to position it.');
+      showToast('Task added to Unscheduled Queue. Click "Smart Schedule Day" to place it.');
     } catch (err) {
       console.error('Failed to create task', err);
     }
   }
 
-  function openFeedbackModal(task) {
+  async function handleDeleteTask(taskId) {
+    try {
+      const res = await fetch(`/api/tasks/${taskId}`, { method: 'DELETE' });
+      if (res.ok) {
+        state.tasks = state.tasks.filter(t => t.id !== taskId);
+        renderTimeline();
+        await loadHabitDrift();
+        showToast('Task removed.');
+      }
+    } catch (err) {
+      console.error('Failed to delete task', err);
+    }
+  }
+
+  async function handleCreateAnchor(e) {
+    e.preventDefault();
+    const name = document.getElementById('anchor-name').value.trim();
+    const startTime = document.getElementById('anchor-start').value;
+    const endTime = document.getElementById('anchor-end').value;
+    const category = document.getElementById('anchor-category').value;
+    const flexible = document.getElementById('anchor-flexible').checked;
+
+    if (!name || !startTime || !endTime) return;
+    if (endTime <= startTime) {
+      showToast('Anchor end time must be after start time.');
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/routine/anchors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, startTime, endTime, category, flexible })
+      });
+
+      if (res.ok) {
+        customAnchorForm.classList.add('hidden');
+        customAnchorForm.reset();
+        await loadAnchors();
+        renderTimeline();
+        showToast(`Added routine anchor "${name}".`);
+      }
+    } catch (err) {
+      console.error('Failed to save anchor', err);
+    }
+  }
+
+  async function handleDeleteAnchor(anchorId) {
+    try {
+      const res = await fetch(`/api/routine/anchors/${anchorId}`, { method: 'DELETE' });
+      if (res.ok) {
+        state.anchors = state.anchors.filter(a => a.id !== anchorId);
+        renderAnchors();
+        renderTimeline();
+        showToast('Routine anchor removed.');
+      }
+    } catch (err) {
+      console.error('Failed to delete anchor', err);
+    }
+  }
+
+  function openFeedbackModal(task, checkboxEl) {
     state.activeFeedbackTaskId = task.id;
+    state.activeFeedbackCheckbox = checkboxEl;
+    state.selectedFeedbackRating = 'JUST_RIGHT';
+
     modalTaskTitle.textContent = `Task: ${task.title}`;
     modalActualMinutes.value = task.estimatedMinutes || 45;
+    modalNotes.value = '';
+    feedbackOptionBtns.forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('data-rating') === 'JUST_RIGHT');
+    });
+
     feedbackModal.classList.add('active');
+  }
+
+  function cancelFeedbackModal() {
+    if (state.activeFeedbackCheckbox) {
+      state.activeFeedbackCheckbox.checked = false;
+    }
+    state.activeFeedbackTaskId = null;
+    state.activeFeedbackCheckbox = null;
+    feedbackModal.classList.remove('active');
   }
 
   async function handleSaveFeedback() {
@@ -551,15 +865,14 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       });
 
       const updatedTask = await res.json();
+      state.activeFeedbackTaskId = null;
+      state.activeFeedbackCheckbox = null;
       feedbackModal.classList.remove('active');
 
-      // Update task in state
       const idx = state.tasks.findIndex(t => t.id === updatedTask.id);
       if (idx !== -1) state.tasks[idx] = updatedTask;
 
       renderTimeline();
-
-      // Refresh learned profile & analytics
       await Promise.all([loadProfile(), loadHabitDrift()]);
       showToast('AI profile updated with your completion feedback!');
     } catch (err) {
@@ -567,22 +880,70 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     }
   }
 
+  function openSettingsModal() {
+    if (state.profile) {
+      settingWakeTime.value = state.profile.wakeTime || '07:00';
+      settingSleepTime.value = state.profile.sleepTime || '23:00';
+      settingChronotype.value = state.profile.chronotype || 'Morning Lark';
+      settingBufferMins.value = state.profile.defaultBufferMinutes ?? 15;
+    }
+    if (state.aiStatus) {
+      settingOllamaModel.value = state.aiStatus.activeModel || 'llama3.2';
+      settingOllamaUrl.value = state.aiStatus.ollamaUrl || 'http://localhost:11434';
+    }
+    settingsModal.classList.add('active');
+  }
+
+  async function handleSaveSettings(e) {
+    e.preventDefault();
+    try {
+      await Promise.all([
+        fetch('/api/routine/profile', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            wakeTime: settingWakeTime.value,
+            sleepTime: settingSleepTime.value,
+            chronotype: settingChronotype.value,
+            defaultBufferMinutes: parseInt(settingBufferMins.value, 10)
+          })
+        }),
+        fetch('/api/ai/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: settingOllamaModel.value.trim(),
+            url: settingOllamaUrl.value.trim()
+          })
+        })
+      ]);
+
+      settingsModal.classList.remove('active');
+      await Promise.all([checkAiStatus(), loadProfile()]);
+      renderTimeline();
+      showToast('Profile and AI settings saved!');
+    } catch (err) {
+      console.error('Failed to save settings', err);
+      showToast('Failed to save settings.');
+    }
+  }
+
   async function handleRoutineUpload() {
     const content = routineUploadText.value.trim();
     if (!content) {
-      alert('Please paste routine text or upload a CSV/JSON/ICS file.');
+      showToast('Please drop a routine file or paste CSV/JSON/ICS/notes first.');
       return;
     }
 
     submitRoutineUploadBtn.disabled = true;
-    submitRoutineUploadBtn.innerHTML = '<span>🧠</span> Analyzing routine...';
+    submitRoutineUploadBtn.innerHTML = '<span>⏳</span> Analyzing routine...';
 
     try {
       const res = await fetch('/api/routine/upload', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          format: 'AUTO',
+          format: state.uploadedFormatHint || 'AUTO',
           content,
           autoApplyToProfile: true
         })
@@ -595,7 +956,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       renderTimeline();
     } catch (err) {
       console.error('Upload routine error', err);
-      alert('Failed to parse routine.');
+      showToast('Failed to parse routine.');
     } finally {
       submitRoutineUploadBtn.disabled = false;
       submitRoutineUploadBtn.innerHTML = '🧠 Analyze & Learn Routine';
@@ -603,14 +964,13 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
   }
 
   function formatDisplayDate(dateStr) {
-    const today = new Date().toISOString().split('T')[0];
-    if (dateStr === today) return 'Today';
+    if (dateStr === getTodayLocalDate()) return 'Today';
     return dateStr;
   }
 
   function escapeHtml(str) {
     if (!str) return '';
-    return str.replace(/[&<>"']/g, m => ({
+    return String(str).replace(/[&<>"']/g, m => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     })[m]);
   }
@@ -626,9 +986,9 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     toast.style.borderRadius = '14px';
     toast.style.boxShadow = '0 10px 25px rgba(0,0,0,0.5)';
     toast.style.fontSize = '0.85rem';
-    toast.style.fontWeight = '500';
+    toast.style.fontWeight = '600';
     toast.style.zIndex = '9999';
-        toast.textContent = msg;
+    toast.textContent = msg;
     document.body.appendChild(toast);
     setTimeout(() => {
       toast.remove();
