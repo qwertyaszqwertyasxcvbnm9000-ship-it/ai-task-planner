@@ -15,12 +15,13 @@ public class UserProfileService {
 
     private final UserProfile userProfile;
     private final Map<String, RoutineAnchor> anchorsMap = new ConcurrentHashMap<>();
-    private final AppStateStorageService storageService;
+    private final SqliteStorageService storageService;
 
-    public UserProfileService(AppStateStorageService storageService) {
+    public UserProfileService(SqliteStorageService storageService) {
         this.storageService = storageService;
-        UserProfile loadedProfile = storageService.getLoadedProfile();
-        List<RoutineAnchor> loadedAnchors = storageService.getLoadedAnchors();
+        boolean alreadyInitialized = storageService.isInitialized();
+        UserProfile loadedProfile = storageService.loadProfile();
+        List<RoutineAnchor> loadedAnchors = storageService.loadAnchors();
 
         if (loadedProfile != null) {
             this.userProfile = loadedProfile;
@@ -28,7 +29,7 @@ public class UserProfileService {
             this.userProfile = new UserProfile();
         }
 
-        if (loadedAnchors != null) {
+        if (alreadyInitialized) {
             for (RoutineAnchor a : loadedAnchors) {
                 if (a.getId() != null) {
                     anchorsMap.put(a.getId(), a);
@@ -36,7 +37,8 @@ public class UserProfileService {
             }
         } else {
             initDefaultAnchors();
-            persist();
+            storageService.saveProfile(this.userProfile);
+            storageService.replaceAllAnchors(getRoutineAnchors());
         }
     }
 
@@ -63,7 +65,7 @@ public class UserProfileService {
         if (updated.getChronotype() != null) userProfile.setChronotype(updated.getChronotype());
         if (updated.getDefaultBufferMinutes() >= 0) userProfile.setDefaultBufferMinutes(updated.getDefaultBufferMinutes());
         if (updated.getPeakCognitiveHours() != null) userProfile.setPeakCognitiveHours(updated.getPeakCognitiveHours());
-        persist();
+        storageService.saveProfile(userProfile);
         return userProfile;
     }
 
@@ -78,14 +80,14 @@ public class UserProfileService {
             anchor.setId(UUID.randomUUID().toString());
         }
         anchorsMap.put(anchor.getId(), anchor);
-        persist();
+        storageService.saveAnchor(anchor);
         return anchor;
     }
 
     public boolean deleteAnchor(String id) {
         boolean removed = anchorsMap.remove(id) != null;
         if (removed) {
-            persist();
+            storageService.deleteAnchor(id);
         }
         return removed;
     }
@@ -100,23 +102,17 @@ public class UserProfileService {
                 anchorsMap.put(a.getId(), a);
             }
         }
-        persist();
+        storageService.replaceAllAnchors(getRoutineAnchors());
     }
 
     /**
-     * Applies extracted routine boundaries and anchors to the profile and persists atomically.
+     * Applies extracted routine boundaries and anchors to the profile and persists to SQLite.
      */
     public void applyRoutineExtraction(RoutineExtractionResult result) {
         if (result == null || result.getExtractedAnchors() == null || result.getExtractedAnchors().isEmpty()) {
             return;
         }
-        anchorsMap.clear();
-        for (RoutineAnchor a : result.getExtractedAnchors()) {
-            if (a.getId() == null || a.getId().isEmpty()) {
-                a.setId(UUID.randomUUID().toString());
-            }
-            anchorsMap.put(a.getId(), a);
-        }
+        replaceAllAnchors(result.getExtractedAnchors());
         if (result.getDetectedWakeTime() != null) userProfile.setWakeTime(result.getDetectedWakeTime());
         if (result.getDetectedSleepTime() != null) userProfile.setSleepTime(result.getDetectedSleepTime());
         if (result.getSuggestedPeakHours() != null && !result.getSuggestedPeakHours().isEmpty()) {
@@ -125,10 +121,10 @@ public class UserProfileService {
         if (result.getExtractedObservations() != null && !result.getExtractedObservations().isEmpty()) {
             userProfile.getLearnedInsights().addAll(result.getExtractedObservations());
         }
-        persist();
+        storageService.saveProfile(userProfile);
     }
 
-    public void persist() {
-        storageService.saveProfileAndAnchors(userProfile, getRoutineAnchors());
+    public void persistProfile() {
+        storageService.saveProfile(userProfile);
     }
 }

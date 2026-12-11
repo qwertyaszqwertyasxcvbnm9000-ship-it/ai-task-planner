@@ -20,27 +20,27 @@ public class TaskService {
     private final UserProfileService profileService;
     private final BehavioralEngine behavioralEngine;
     private final OpenSourceAiService aiService;
-    private final AppStateStorageService storageService;
+    private final SqliteStorageService storageService;
 
     public TaskService(UserProfileService profileService,
                        BehavioralEngine behavioralEngine,
                        OpenSourceAiService aiService,
-                       AppStateStorageService storageService) {
+                       SqliteStorageService storageService) {
         this.profileService = profileService;
         this.behavioralEngine = behavioralEngine;
         this.aiService = aiService;
         this.storageService = storageService;
 
-        List<Task> loadedTasks = storageService.getLoadedTasks();
-        if (loadedTasks != null) {
-            for (Task t : loadedTasks) {
+        if (storageService.hasAnyTasks()) {
+            for (Task t : storageService.loadAllTasks()) {
                 if (t.getId() != null) {
                     tasksMap.put(t.getId(), t);
                 }
             }
         } else {
             initSampleTasks();
-            storageService.saveTasksAndProfile(getAllTasks(), profileService.getProfile());
+            storageService.saveTasks(getAllTasks());
+            profileService.persistProfile();
         }
     }
 
@@ -133,16 +133,17 @@ public class TaskService {
             task.setEnergyDemand(task.getCategory().getTypicalEnergy());
         }
         tasksMap.put(task.getId(), task);
-        storageService.saveTasks(getAllTasks());
+        storageService.saveTask(task);
         return task;
     }
 
     public boolean deleteTask(String id) {
-        boolean removed = tasksMap.remove(id) != null;
-        if (removed) {
-            storageService.saveTasks(getAllTasks());
+        Task removed = tasksMap.remove(id);
+        if (removed != null) {
+            storageService.deleteTask(id, removed.getScheduledDate());
+            return true;
         }
-        return removed;
+        return false;
     }
 
     public SchedulePlan scheduleDay(LocalDate date, ScheduleRequest request) {
@@ -161,7 +162,7 @@ public class TaskService {
             for (Task t : plan.getScheduledTasks()) {
                 tasksMap.put(t.getId(), t);
             }
-            storageService.saveTasks(getAllTasks());
+            storageService.saveTasks(plan.getScheduledTasks());
         }
 
         return plan;
@@ -197,7 +198,8 @@ public class TaskService {
 
         // Trigger AI / statistical behavioral learning
         behavioralEngine.recordTaskCompletion(profileService.getProfile(), task);
-        storageService.saveTasksAndProfile(getAllTasks(), profileService.getProfile());
+        storageService.saveTask(task);
+        profileService.persistProfile();
 
         return task;
     }
