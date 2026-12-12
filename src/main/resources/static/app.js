@@ -14,7 +14,24 @@ document.addEventListener('DOMContentLoaded', () => {
     selectedFeedbackRating: 'JUST_RIGHT',
     compactEmptyHours: false,
     hideCompletedTasks: false,
-    uploadedFormatHint: 'AUTO'
+    uploadedFormatHint: 'AUTO',
+    pomodoro: {
+      mode: 'FOCUS',
+      status: 'IDLE',
+      durations: { FOCUS: 25 * 60, SHORT_BREAK: 5 * 60, LONG_BREAK: 15 * 60 },
+      remainingSeconds: 25 * 60,
+      totalPhaseSeconds: 25 * 60,
+      recordedPhaseSeconds: 0,
+      endTimestampMs: null,
+      intervalId: null,
+      soundEnabled: true,
+      linkedTaskId: '',
+      sessionsToday: 0,
+      focusSecondsToday: 0,
+      taskFocusSeconds: {},
+      cycleNumber: 1,
+      baseDocTitle: document.title
+    }
   };
 
   // Auth DOM Elements
@@ -109,6 +126,25 @@ document.addEventListener('DOMContentLoaded', () => {
   const settingBufferMins = document.getElementById('setting-buffer-mins');
   const settingOllamaModel = document.getElementById('setting-ollama-model');
   const settingOllamaUrl = document.getElementById('setting-ollama-url');
+
+  // Pomodoro Sidebar DOM
+  const pomodoroSoundBtn = document.getElementById('pomodoro-sound-btn');
+  const pomodoroStatusBadge = document.getElementById('pomodoro-status-badge');
+  const pomodoroModeBtns = document.querySelectorAll('.pomodoro-mode-btn');
+  const pomodoroRingProgress = document.getElementById('pomodoro-ring-progress');
+  const pomodoroCycleCount = document.getElementById('pomodoro-cycle-count');
+  const pomodoroDisplay = document.getElementById('pomodoro-display');
+  const pomodoroMinusBtn = document.getElementById('pomodoro-minus-btn');
+  const pomodoroPlusBtn = document.getElementById('pomodoro-plus-btn');
+  const pomodoroModeCaption = document.getElementById('pomodoro-mode-caption');
+  const pomodoroPresetBtns = document.querySelectorAll('.pomodoro-preset-btn');
+  const pomodoroTaskSelect = document.getElementById('pomodoro-task-select');
+  const pomodoroCompleteTaskBtn = document.getElementById('pomodoro-complete-task-btn');
+  const pomodoroToggleBtn = document.getElementById('pomodoro-toggle-btn');
+  const pomodoroResetBtn = document.getElementById('pomodoro-reset-btn');
+  const pomodoroSkipBtn = document.getElementById('pomodoro-skip-btn');
+  const pomodoroSummarySessions = document.getElementById('pomodoro-summary-sessions');
+  const pomodoroSummaryMinutes = document.getElementById('pomodoro-summary-minutes');
 
   // Initialize
   dateInput.value = state.selectedDate;
@@ -294,6 +330,33 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       if (e.target === settingsModal) settingsModal.classList.remove('active');
     });
     settingsForm.addEventListener('submit', handleSaveSettings);
+
+    // Pomodoro Sidebar events
+    pomodoroModeBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        setPomodoroMode(btn.getAttribute('data-mode'), true);
+      });
+    });
+    pomodoroPresetBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const focusMins = parseInt(btn.getAttribute('data-focus'), 10);
+        const shortMins = parseInt(btn.getAttribute('data-short'), 10);
+        const longMins = parseInt(btn.getAttribute('data-long'), 10);
+        applyPomodoroPreset(focusMins, shortMins, longMins);
+      });
+    });
+    pomodoroMinusBtn.addEventListener('click', () => adjustPomodoroMinutes(-5));
+    pomodoroPlusBtn.addEventListener('click', () => adjustPomodoroMinutes(5));
+    pomodoroToggleBtn.addEventListener('click', togglePomodoro);
+    pomodoroResetBtn.addEventListener('click', resetPomodoro);
+    pomodoroSkipBtn.addEventListener('click', () => skipPomodoroPhase());
+    pomodoroSoundBtn.addEventListener('click', togglePomodoroSound);
+    pomodoroTaskSelect.addEventListener('change', (e) => {
+      state.pomodoro.linkedTaskId = e.target.value;
+      savePomodoroState();
+      renderPomodoro();
+    });
+    pomodoroCompleteTaskBtn.addEventListener('click', completeLinkedPomodoroTask);
   }
 
   function readRoutineFile(file) {
@@ -381,9 +444,14 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     authScreen.classList.add('hidden');
     appShell.classList.remove('hidden');
     await loadAll();
+    restorePomodoroState();
   }
 
   function exitToLogin(noticeMsg) {
+    stopPomodoroInterval();
+    state.pomodoro.status = 'IDLE';
+    state.pomodoro.endTimestampMs = null;
+    document.title = state.pomodoro.baseDocTitle;
     state.currentUser = null;
     state.tasks = [];
     state.anchors = [];
@@ -635,8 +703,12 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
             ${t.reasoning ? ` • <span class="font-medium text-[#c93e12]">${escapeHtml(t.reasoning)}</span>` : ''}
           </div>
         </div>
-        <button type="button" class="delete-task-btn rounded px-2 py-1 text-[#777777] transition hover:bg-[#ededed] hover:text-[#fa5d29]" title="Delete task" aria-label="Delete task">✕</button>
+        <div class="flex shrink-0 items-center gap-1">
+          <button type="button" class="focus-task-btn rounded bg-[#EDEDED] px-2 py-1 text-[11px] font-semibold text-[#222222] transition hover:bg-[#222222] hover:text-white" title="Start Pomodoro focus on this task">▶ Focus</button>
+          <button type="button" class="delete-task-btn rounded px-2 py-1 text-[#777777] transition hover:bg-[#ededed] hover:text-[#fa5d29]" title="Delete task" aria-label="Delete task">✕</button>
+        </div>
       `;
+      row.querySelector('.focus-task-btn').addEventListener('click', () => focusTaskInPomodoro(t.id));
       row.querySelector('.delete-task-btn').addEventListener('click', () => handleDeleteTask(t.id));
       listEl.appendChild(row);
     });
@@ -644,6 +716,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
   function renderTimeline() {
     timelineScroll.innerHTML = '';
+    syncPomodoroTaskSelect();
 
     let startHour = 7;
     let endHour = 23;
@@ -770,6 +843,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
             <div class="task-badges shrink-0">
               <span class="badge ${catClass}">${escapeHtml(t.category || 'DEEP_WORK')}</span>
               ${energyBadge}
+              ${!isCompleted ? '<button type="button" class="focus-task-btn rounded bg-[#EDEDED] px-2 py-0.5 text-[11px] font-semibold text-[#222222] transition hover:bg-[#222222] hover:text-white" title="Focus on task with Pomodoro">▶ Focus</button>' : ''}
               <button type="button" class="delete-task-btn rounded px-1.5 py-0.5 text-xs text-[#777777] transition hover:bg-[#ededed] hover:text-[#fa5d29]" title="Delete task" aria-label="Delete task">✕</button>
             </div>
           </div>
@@ -783,6 +857,11 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
         const check = tBlock.querySelector('.task-complete-check');
         if (check && !isCompleted) {
           check.addEventListener('change', () => openFeedbackModal(t, check));
+        }
+
+        const focusBtn = tBlock.querySelector('.focus-task-btn');
+        if (focusBtn) {
+          focusBtn.addEventListener('click', () => focusTaskInPomodoro(t.id));
         }
 
         const delBtn = tBlock.querySelector('.delete-task-btn');
@@ -1068,9 +1147,10 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     state.activeFeedbackCheckbox = checkboxEl;
     state.selectedFeedbackRating = 'JUST_RIGHT';
 
+    const focusedMins = Math.round((state.pomodoro.taskFocusSeconds[task.id] || 0) / 60);
     modalTaskTitle.textContent = `Task: ${task.title}`;
-    modalActualMinutes.value = task.estimatedMinutes || 45;
-    modalNotes.value = '';
+    modalActualMinutes.value = focusedMins >= 5 ? focusedMins : (task.estimatedMinutes || 45);
+    modalNotes.value = focusedMins >= 5 ? `Logged via Pomodoro (${focusedMins}m focus)` : '';
     feedbackOptionBtns.forEach(btn => {
       const isSelected = btn.getAttribute('data-rating') === 'JUST_RIGHT';
       btn.classList.toggle('active', isSelected);
@@ -1114,6 +1194,11 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
       const idx = state.tasks.findIndex(t => t.id === updatedTask.id);
       if (idx !== -1) state.tasks[idx] = updatedTask;
+
+      if (state.pomodoro.linkedTaskId === updatedTask.id) {
+        state.pomodoro.linkedTaskId = '';
+        savePomodoroState();
+      }
 
       renderTimeline();
       await Promise.all([loadProfile(), loadHabitDrift()]);
@@ -1204,6 +1289,430 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       submitRoutineUploadBtn.disabled = false;
       submitRoutineUploadBtn.innerHTML = '🧠 Analyze & Learn Routine';
     }
+  }
+
+  // ==================== POMODORO FOCUS TIMER ====================
+
+  const POMO_RING_CIRCUMFERENCE = 2 * Math.PI * 42;
+
+  function getPomodoroStorageKey() {
+    const username = state.currentUser ? state.currentUser.username : 'guest';
+    return `pulsesched_pomo_${username}_${getTodayLocalDate()}`;
+  }
+
+  function savePomodoroState() {
+    if (!state.currentUser) return;
+    try {
+      const p = state.pomodoro;
+      localStorage.setItem(getPomodoroStorageKey(), JSON.stringify({
+        mode: p.mode,
+        status: p.status,
+        durations: p.durations,
+        remainingSeconds: p.remainingSeconds,
+        totalPhaseSeconds: p.totalPhaseSeconds,
+        recordedPhaseSeconds: p.recordedPhaseSeconds,
+        endTimestampMs: p.endTimestampMs,
+        soundEnabled: p.soundEnabled,
+        linkedTaskId: p.linkedTaskId,
+        sessionsToday: p.sessionsToday,
+        focusSecondsToday: p.focusSecondsToday,
+        taskFocusSeconds: p.taskFocusSeconds,
+        cycleNumber: p.cycleNumber
+      }));
+    } catch (err) {
+      console.warn('Could not save Pomodoro state', err);
+    }
+  }
+
+  function restorePomodoroState() {
+    stopPomodoroInterval();
+    const p = state.pomodoro;
+    // Reset defaults first cleanly before restoring per-user storage
+    p.mode = 'FOCUS';
+    p.status = 'IDLE';
+    p.durations = { FOCUS: 25 * 60, SHORT_BREAK: 5 * 60, LONG_BREAK: 15 * 60 };
+    p.remainingSeconds = p.durations.FOCUS;
+    p.totalPhaseSeconds = p.durations.FOCUS;
+    p.recordedPhaseSeconds = 0;
+    p.endTimestampMs = null;
+    p.linkedTaskId = '';
+    p.sessionsToday = 0;
+    p.focusSecondsToday = 0;
+    p.taskFocusSeconds = {};
+    p.cycleNumber = 1;
+
+    try {
+      const raw = localStorage.getItem(getPomodoroStorageKey());
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved.durations) p.durations = { ...p.durations, ...saved.durations };
+        if (saved.mode && p.durations[saved.mode]) p.mode = saved.mode;
+        p.totalPhaseSeconds = saved.totalPhaseSeconds || p.durations[p.mode];
+        p.remainingSeconds = typeof saved.remainingSeconds === 'number' ? saved.remainingSeconds : p.totalPhaseSeconds;
+        p.recordedPhaseSeconds = saved.recordedPhaseSeconds || 0;
+        p.soundEnabled = saved.soundEnabled !== false;
+        p.linkedTaskId = saved.linkedTaskId || '';
+        p.sessionsToday = saved.sessionsToday || 0;
+        p.focusSecondsToday = saved.focusSecondsToday || 0;
+        p.taskFocusSeconds = saved.taskFocusSeconds || {};
+        p.cycleNumber = saved.cycleNumber || 1;
+        p.status = saved.status || 'IDLE';
+        p.endTimestampMs = saved.endTimestampMs || null;
+      }
+    } catch (err) {
+      console.warn('Could not restore Pomodoro state', err);
+    }
+
+    syncPomodoroTaskSelect();
+    if (p.status === 'RUNNING' && p.endTimestampMs) {
+      const remMs = p.endTimestampMs - Date.now();
+      if (remMs <= 0) {
+        p.remainingSeconds = 0;
+        completePomodoroPhase(true);
+        return;
+      }
+      startPomodoroInterval();
+    }
+    renderPomodoro();
+  }
+
+  function syncPomodoroTaskSelect() {
+    if (!pomodoroTaskSelect) return;
+    const activeTasks = (state.tasks || []).filter(t => t.status !== 'COMPLETED');
+    const prevValue = state.pomodoro.linkedTaskId;
+
+    pomodoroTaskSelect.innerHTML = '<option value="">Free focus (no linked task)</option>';
+    activeTasks.forEach(t => {
+      const opt = document.createElement('option');
+      opt.value = t.id;
+      const timeTag = t.scheduledStartTime ? `${t.scheduledStartTime} • ` : '';
+      const focusedMins = Math.floor((state.pomodoro.taskFocusSeconds[t.id] || 0) / 60);
+      const focusTag = focusedMins > 0 ? ` (${focusedMins}m focused)` : '';
+      opt.textContent = `${timeTag}${t.title} (${t.estimatedMinutes}m)${focusTag}`;
+      pomodoroTaskSelect.appendChild(opt);
+    });
+
+    if (prevValue && activeTasks.some(t => t.id === prevValue)) {
+      pomodoroTaskSelect.value = prevValue;
+    } else {
+      state.pomodoro.linkedTaskId = '';
+      pomodoroTaskSelect.value = '';
+    }
+    renderPomodoro();
+  }
+
+  function focusTaskInPomodoro(taskId) {
+    const task = (state.tasks || []).find(t => t.id === taskId);
+    if (!task) return;
+    setPomodoroMode('FOCUS', true);
+    state.pomodoro.linkedTaskId = taskId;
+    if (pomodoroTaskSelect) pomodoroTaskSelect.value = taskId;
+    startPomodoro();
+    const pomoTile = document.getElementById('pomodoro-tile');
+    if (pomoTile) pomoTile.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    showToast(`Pomodoro linked to "${task.title}"`);
+  }
+
+  function setPomodoroMode(mode, forceReset = false) {
+    const p = state.pomodoro;
+    if (!p.durations[mode]) return;
+    if (!forceReset && p.mode === mode) return;
+    stopPomodoroInterval();
+    p.mode = mode;
+    p.status = 'IDLE';
+    p.totalPhaseSeconds = p.durations[mode];
+    p.remainingSeconds = p.totalPhaseSeconds;
+    p.recordedPhaseSeconds = 0;
+    p.endTimestampMs = null;
+    savePomodoroState();
+    renderPomodoro();
+  }
+
+  function applyPomodoroPreset(focusMins, shortMins, longMins) {
+    const p = state.pomodoro;
+    p.durations = {
+      FOCUS: focusMins * 60,
+      SHORT_BREAK: shortMins * 60,
+      LONG_BREAK: longMins * 60
+    };
+    setPomodoroMode('FOCUS', true);
+    showToast(`Pomodoro preset updated (${focusMins}/${shortMins}/${longMins}m).`);
+  }
+
+  function adjustPomodoroMinutes(deltaMins) {
+    const p = state.pomodoro;
+    const minSecs = 60;
+    const maxSecs = 120 * 60;
+    const deltaSecs = deltaMins * 60;
+
+    if (p.status === 'IDLE') {
+      const next = Math.max(minSecs, Math.min(maxSecs, p.durations[p.mode] + deltaSecs));
+      p.durations[p.mode] = next;
+      p.totalPhaseSeconds = next;
+      p.remainingSeconds = next;
+    } else {
+      const nextRem = Math.max(minSecs, Math.min(maxSecs, p.remainingSeconds + deltaSecs));
+      p.remainingSeconds = nextRem;
+      p.totalPhaseSeconds = Math.max(p.totalPhaseSeconds, nextRem + p.recordedPhaseSeconds);
+      if (p.status === 'RUNNING') {
+        p.endTimestampMs = Date.now() + nextRem * 1000;
+      }
+    }
+    savePomodoroState();
+    renderPomodoro();
+  }
+
+  function togglePomodoro() {
+    if (state.pomodoro.status === 'RUNNING') {
+      pausePomodoro();
+    } else {
+      startPomodoro();
+    }
+  }
+
+  function startPomodoro() {
+    const p = state.pomodoro;
+    if (p.remainingSeconds <= 0) {
+      p.remainingSeconds = p.durations[p.mode];
+      p.totalPhaseSeconds = p.remainingSeconds;
+      p.recordedPhaseSeconds = 0;
+    }
+    p.status = 'RUNNING';
+    p.endTimestampMs = Date.now() + p.remainingSeconds * 1000;
+    startPomodoroInterval();
+    savePomodoroState();
+    renderPomodoro();
+  }
+
+  function pausePomodoro() {
+    const p = state.pomodoro;
+    if (p.status !== 'RUNNING') return;
+    recordElapsedFocusSeconds();
+    stopPomodoroInterval();
+    p.status = 'PAUSED';
+    p.endTimestampMs = null;
+    savePomodoroState();
+    renderPomodoro();
+  }
+
+  function resetPomodoro() {
+    const p = state.pomodoro;
+    stopPomodoroInterval();
+    p.status = 'IDLE';
+    p.endTimestampMs = null;
+    p.totalPhaseSeconds = p.durations[p.mode];
+    p.remainingSeconds = p.totalPhaseSeconds;
+    p.recordedPhaseSeconds = 0;
+    savePomodoroState();
+    renderPomodoro();
+  }
+
+  function skipPomodoroPhase() {
+    const p = state.pomodoro;
+    if (p.status === 'RUNNING') {
+      recordElapsedFocusSeconds();
+    }
+    stopPomodoroInterval();
+    advancePomodoroPhase(false);
+  }
+
+  function togglePomodoroSound() {
+    state.pomodoro.soundEnabled = !state.pomodoro.soundEnabled;
+    savePomodoroState();
+    renderPomodoro();
+  }
+
+  function startPomodoroInterval() {
+    stopPomodoroInterval();
+    state.pomodoro.intervalId = setInterval(tickPomodoro, 250);
+  }
+
+  function stopPomodoroInterval() {
+    if (state.pomodoro.intervalId) {
+      clearInterval(state.pomodoro.intervalId);
+      state.pomodoro.intervalId = null;
+    }
+  }
+
+  function recordElapsedFocusSeconds() {
+    const p = state.pomodoro;
+    const elapsedTotal = Math.max(0, p.totalPhaseSeconds - p.remainingSeconds);
+    const delta = Math.max(0, elapsedTotal - p.recordedPhaseSeconds);
+    if (delta > 0) {
+      p.recordedPhaseSeconds = elapsedTotal;
+      if (p.mode === 'FOCUS') {
+        p.focusSecondsToday += delta;
+        if (p.linkedTaskId) {
+          p.taskFocusSeconds[p.linkedTaskId] = (p.taskFocusSeconds[p.linkedTaskId] || 0) + delta;
+        }
+      }
+    }
+  }
+
+  function tickPomodoro() {
+    const p = state.pomodoro;
+    if (p.status !== 'RUNNING' || !p.endTimestampMs) return;
+
+    const remainingMs = Math.max(0, p.endTimestampMs - Date.now());
+    const nextSeconds = Math.ceil(remainingMs / 1000);
+    if (nextSeconds !== p.remainingSeconds) {
+      p.remainingSeconds = nextSeconds;
+      recordElapsedFocusSeconds();
+      renderPomodoro();
+      if (p.remainingSeconds % 5 === 0) {
+        savePomodoroState();
+      }
+    }
+
+    if (remainingMs <= 0) {
+      completePomodoroPhase(false);
+    }
+  }
+
+  function completePomodoroPhase(fromRestore) {
+    const p = state.pomodoro;
+    stopPomodoroInterval();
+    p.remainingSeconds = 0;
+    recordElapsedFocusSeconds();
+
+    if (p.soundEnabled && !fromRestore) {
+      playPomodoroChime(p.mode !== 'FOCUS');
+    }
+
+    advancePomodoroPhase(true);
+  }
+
+  function advancePomodoroPhase(completedFullPhase) {
+    const p = state.pomodoro;
+    const finishedMode = p.mode;
+
+    if (finishedMode === 'FOCUS') {
+      if (completedFullPhase) {
+        p.sessionsToday += 1;
+        showToast('Focus interval complete! Time for a short recharge.');
+      }
+      if (p.cycleNumber >= 4) {
+        p.mode = 'LONG_BREAK';
+        p.cycleNumber = 1;
+      } else {
+        p.mode = 'SHORT_BREAK';
+        p.cycleNumber += 1;
+      }
+    } else {
+      if (completedFullPhase) {
+        showToast('Break complete! Ready for the next focus block.');
+      }
+      p.mode = 'FOCUS';
+    }
+
+    p.status = 'IDLE';
+    p.endTimestampMs = null;
+    p.totalPhaseSeconds = p.durations[p.mode];
+    p.remainingSeconds = p.totalPhaseSeconds;
+    p.recordedPhaseSeconds = 0;
+    savePomodoroState();
+    syncPomodoroTaskSelect();
+    renderPomodoro();
+  }
+
+  function completeLinkedPomodoroTask() {
+    const taskId = state.pomodoro.linkedTaskId;
+    if (!taskId) return;
+    const task = (state.tasks || []).find(t => t.id === taskId);
+    if (!task) return;
+    if (state.pomodoro.status === 'RUNNING') {
+      pausePomodoro();
+    }
+    const checkboxEl = document.querySelector(`.task-complete-check[data-id="${CSS.escape(task.id)}"]`);
+    openFeedbackModal(task, checkboxEl);
+  }
+
+  function playPomodoroChime(isBreakFinished) {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const notes = isBreakFinished ? [523.25, 659.25] : [659.25, 783.99, 1046.5];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        const start = ctx.currentTime + idx * 0.14;
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.14, start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.45);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.46);
+      });
+    } catch (err) {
+      // Ignore Web Audio autoplay blocks in background tabs
+    }
+  }
+
+  function renderPomodoro() {
+    if (!pomodoroDisplay) return;
+    const p = state.pomodoro;
+    const mins = String(Math.floor(p.remainingSeconds / 60)).padStart(2, '0');
+    const secs = String(p.remainingSeconds % 60).padStart(2, '0');
+    const timeText = `${mins}:${secs}`;
+    pomodoroDisplay.textContent = timeText;
+
+    // SVG ring progress + semantic Awwwards stroke colors
+    const progress = p.totalPhaseSeconds > 0 ? Math.max(0, Math.min(1, p.remainingSeconds / p.totalPhaseSeconds)) : 1;
+    const offset = POMO_RING_CIRCUMFERENCE * (1 - progress);
+    pomodoroRingProgress.style.strokeDashoffset = String(offset);
+    pomodoroRingProgress.style.stroke = p.mode === 'FOCUS' ? '#FA5D29' : (p.mode === 'SHORT_BREAK' ? '#16A34A' : '#2563EB');
+
+    // Mode tabs
+    pomodoroModeBtns.forEach(btn => {
+      const isMode = btn.getAttribute('data-mode') === p.mode;
+      btn.classList.toggle('active', isMode);
+      btn.setAttribute('aria-selected', String(isMode));
+    });
+
+    // Status pill & ring caption
+    pomodoroCycleCount.textContent = `${p.cycleNumber} / 4`;
+    if (p.status === 'RUNNING') {
+      pomodoroStatusBadge.textContent = p.mode === 'FOCUS' ? 'Focusing' : 'On break';
+      pomodoroStatusBadge.className = p.mode === 'FOCUS'
+        ? 'badge bg-[#FFC5B1] text-[#222222]'
+        : (p.mode === 'SHORT_BREAK' ? 'badge badge-health' : 'badge badge-admin');
+      pomodoroToggleBtn.innerHTML = '<span>⏸</span><span>Pause</span>';
+      document.title = `${timeText} • ${p.mode === 'FOCUS' ? 'Focus' : 'Break'} — PulseSched`;
+    } else if (p.status === 'PAUSED') {
+      pomodoroStatusBadge.textContent = 'Paused';
+      pomodoroStatusBadge.className = 'badge badge-learning';
+      pomodoroToggleBtn.innerHTML = '<span>▶</span><span>Resume</span>';
+      document.title = p.baseDocTitle;
+    } else {
+      pomodoroStatusBadge.textContent = 'Ready';
+      pomodoroStatusBadge.className = 'badge';
+      const label = p.mode === 'FOCUS' ? 'Start focus' : 'Start break';
+      pomodoroToggleBtn.innerHTML = `<span>▶</span><span>${label}</span>`;
+      document.title = p.baseDocTitle;
+    }
+
+    // Linked task caption & action
+    const linkedTask = p.linkedTaskId ? (state.tasks || []).find(t => t.id === p.linkedTaskId) : null;
+    const phaseLabel = p.mode === 'FOCUS' ? 'deep focus' : (p.mode === 'SHORT_BREAK' ? 'short break' : 'long break');
+    const phaseMins = Math.round(p.durations[p.mode] / 60);
+    if (linkedTask) {
+      pomodoroModeCaption.textContent = `${phaseMins}m ${phaseLabel} • ${linkedTask.title}`;
+      pomodoroCompleteTaskBtn.classList.remove('hidden');
+    } else {
+      pomodoroModeCaption.textContent = `${phaseMins}m ${phaseLabel} • Free focus`;
+      pomodoroCompleteTaskBtn.classList.add('hidden');
+    }
+
+    // Sound & stats footer
+    pomodoroSoundBtn.textContent = p.soundEnabled ? '🔔 On' : '🔕 Off';
+    pomodoroSoundBtn.setAttribute('aria-pressed', String(p.soundEnabled));
+    const totalFocusMins = Math.floor(p.focusSecondsToday / 60);
+    pomodoroSummarySessions.innerHTML = `Sessions today: <strong class="text-[#222222]">${p.sessionsToday}</strong>`;
+    pomodoroSummaryMinutes.innerHTML = `Focused: <strong class="text-[#222222]">${totalFocusMins}m</strong>`;
   }
 
   function formatDisplayDate(dateStr) {
