@@ -722,11 +722,52 @@
       <div id="unscheduled-queue" class="mt-4 hidden rounded-lg border border-[#E8D5CF] bg-[#F8F0EE] p-3"></div>
 
       <!-- 24h Schedule Timeline -->
-      <div id="timeline-scroll-container" class="mt-4 max-h-[1150px] flex-1 overflow-y-auto pr-2"></div>
+      <div id="timeline-scroll-container" class="mt-4 max-h-[1450px] flex-1 overflow-y-auto pr-2"></div>
     </section>
 
-    <!-- Right Sidebar: Focus Pomodoro, Task Entry, Anchors, Speeds, Past Routine -->
+    <!-- Right Sidebar: AI Copilot, Focus Pomodoro, Task Entry, Anchors, Speeds, Past Routine -->
     <aside id="dashboard-sidebar" class="flex flex-col gap-5 lg:col-span-5">
+
+    <!-- PulseSched AI Copilot -->
+    <section id="ai-copilot-tile" class="tile">
+      <div class="flex items-start justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <div class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#222222] text-white" aria-hidden="true">
+            <span class="h-2.5 w-2.5 rounded-full bg-[#FA5D29]"></span>
+          </div>
+          <div>
+            <h2 class="tile-title">PulseSched AI Copilot</h2>
+            <p class="tile-hint">Add tasks, reschedule your day, or ask what to do next.</p>
+          </div>
+        </div>
+        <span id="ai-copilot-badge" class="badge bg-[#FFF083] text-[#222222]">Copilot</span>
+      </div>
+
+      <!-- Chat Thread -->
+      <div id="ai-chat-thread" class="mt-4 flex max-h-60 flex-col gap-2.5 overflow-y-auto rounded-xl border border-[#E5E5E5] bg-[#F8F8F8] p-3.5 text-xs leading-relaxed">
+        <div class="rounded-r-lg border-l-2 border-[#FA5D29] bg-white px-3 py-2 text-[#222222] shadow-sm">
+          Ask me to <strong class="font-semibold">add a task</strong> (e.g. <em>&ldquo;Add prepare presentation 60m high priority&rdquo;</em>), <strong class="font-semibold">reschedule</strong> your day, <strong class="font-semibold">move</strong> a task to a time, or find open focus windows.
+        </div>
+      </div>
+
+      <!-- Quick Command Chips -->
+      <div class="mt-2.5 flex flex-wrap gap-1.5">
+        <button type="button" class="ai-chip rounded-full border border-[#DCDCDC] bg-[#F8F8F8] px-2.5 py-1 text-[11px] font-semibold text-[#222222] transition hover:border-[#222222] hover:bg-[#EDEDED]" data-cmd="What should I do next?">Next task</button>
+        <button type="button" class="ai-chip rounded-full border border-[#DCDCDC] bg-[#F8F8F8] px-2.5 py-1 text-[11px] font-semibold text-[#222222] transition hover:border-[#222222] hover:bg-[#EDEDED]" data-cmd="Schedule my tasks">Reschedule</button>
+        <button type="button" class="ai-chip rounded-full border border-[#DCDCDC] bg-[#F8F8F8] px-2.5 py-1 text-[11px] font-semibold text-[#222222] transition hover:border-[#222222] hover:bg-[#EDEDED]" data-cmd="Find 60 minutes">Find 60m</button>
+        <button type="button" class="ai-chip rounded-full border border-[#DCDCDC] bg-[#F8F8F8] px-2.5 py-1 text-[11px] font-semibold text-[#222222] transition hover:border-[#222222] hover:bg-[#EDEDED]" data-cmd="How am I doing?">Progress</button>
+        <button type="button" class="ai-chip rounded-full border border-[#DCDCDC] bg-[#F8F8F8] px-2.5 py-1 text-[11px] font-semibold text-[#222222] transition hover:border-[#222222] hover:bg-[#EDEDED]" data-cmd="Clear completed tasks">Clear done</button>
+      </div>
+
+      <!-- Prompt Input -->
+      <form id="ai-chat-form" class="mt-3 flex items-center gap-2">
+        <input type="text" id="ai-chat-input" class="form-control !py-2 text-xs" placeholder='e.g. "Add code review 30m high priority" or "Reschedule day"' maxlength="240" autocomplete="off">
+        <button id="ai-chat-send-btn" type="submit" class="btn-primary !h-[38px] !px-3.5 shrink-0 text-xs" title="Send command to AI Copilot" aria-label="Send">
+          <span>Send</span>
+          <span>→</span>
+        </button>
+      </form>
+    </section>
 
     <!-- Pomodoro Focus Timer -->
     <section id="pomodoro-tile" class="tile">

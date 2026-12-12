@@ -211,7 +211,7 @@ public class OpenSourceAiService {
         plan.getOptimizationNotes().add(String.format("Circadian alignment prioritized for %s chronotype.", profile.getChronotype()));
     }
 
-    private List<TimeSlot> computeAvailableSlots(LocalTime start, LocalTime end, List<RoutineAnchor> anchors, int buffer) {
+    public List<TimeSlot> computeAvailableSlots(LocalTime start, LocalTime end, List<RoutineAnchor> anchors, int buffer) {
         List<TimeSlot> slots = new ArrayList<>();
         LocalTime cursor = start;
 
@@ -258,6 +258,13 @@ public class OpenSourceAiService {
         }
         double avg = count > 0 ? (sum / count) * 100.0 : 85.0;
         plan.setOverallEnergyAlignmentScore(Math.round(Math.min(100.0, avg) * 10.0) / 10.0);
+    }
+
+    /**
+     * Generates a JSON completion using the configured local Ollama model.
+     */
+    public String generateJsonCompletion(String prompt) throws Exception {
+        return callOllama(prompt);
     }
 
     /**

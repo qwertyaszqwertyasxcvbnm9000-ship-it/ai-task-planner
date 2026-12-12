@@ -1,5 +1,8 @@
 package com.taskplanner.controller;
 
+import com.taskplanner.dto.CopilotRequest;
+import com.taskplanner.dto.CopilotResponse;
+import com.taskplanner.service.CopilotService;
 import com.taskplanner.service.OpenSourceAiService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -13,9 +16,11 @@ import java.util.Map;
 public class AiController {
 
     private final OpenSourceAiService aiService;
+    private final CopilotService copilotService;
 
-    public AiController(OpenSourceAiService aiService) {
+    public AiController(OpenSourceAiService aiService, CopilotService copilotService) {
         this.aiService = aiService;
+        this.copilotService = copilotService;
     }
 
     @GetMapping("/status")
@@ -41,5 +46,11 @@ public class AiController {
             aiService.setOllamaUrl(config.get("url"));
         }
         return getAiStatus();
+    }
+
+    @PostMapping("/chat")
+    public ResponseEntity<CopilotResponse> chatWithCopilot(@RequestBody CopilotRequest request) {
+        String message = request != null ? request.getMessage() : "";
+        return ResponseEntity.ok(copilotService.processMessage(message, request != null ? request.getDate() : null));
     }
 }

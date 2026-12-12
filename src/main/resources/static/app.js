@@ -146,6 +146,14 @@ document.addEventListener('DOMContentLoaded', () => {
   const pomodoroSummarySessions = document.getElementById('pomodoro-summary-sessions');
   const pomodoroSummaryMinutes = document.getElementById('pomodoro-summary-minutes');
 
+  // PulseSched AI Copilot DOM
+  const aiCopilotBadge = document.getElementById('ai-copilot-badge');
+  const aiChatThread = document.getElementById('ai-chat-thread');
+  const aiChatForm = document.getElementById('ai-chat-form');
+  const aiChatInput = document.getElementById('ai-chat-input');
+  const aiChatSendBtn = document.getElementById('ai-chat-send-btn');
+  const aiSuggestionBtns = document.querySelectorAll('.ai-chip');
+
   // Initialize
   dateInput.value = state.selectedDate;
   updateExportLink();
@@ -357,6 +365,23 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       renderPomodoro();
     });
     pomodoroCompleteTaskBtn.addEventListener('click', completeLinkedPomodoroTask);
+
+    // PulseSched AI Copilot events
+    if (aiChatForm) {
+      aiChatForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const msg = aiChatInput.value.trim();
+        if (!msg) return;
+        aiChatInput.value = '';
+        sendCopilotPrompt(msg);
+      });
+    }
+    aiSuggestionBtns.forEach(chip => {
+      chip.addEventListener('click', () => {
+        const cmd = chip.getAttribute('data-cmd');
+        if (cmd) sendCopilotPrompt(cmd);
+      });
+    });
   }
 
   function readRoutineFile(file) {
@@ -462,6 +487,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     showAuthView('login');
     loginForm.reset();
     registerForm.reset();
+    resetAiCopilotThread();
     if (noticeMsg) showAuthAlert(noticeMsg, false);
   }
 
@@ -571,6 +597,10 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
           authAiDot.style.backgroundColor = '#2b9358';
           authAiLabel.textContent = `OLLAMA • ${String(data.activeModel).toUpperCase()}`;
         }
+        if (aiCopilotBadge) {
+          aiCopilotBadge.textContent = `Ollama • ${data.activeModel}`;
+          aiCopilotBadge.className = 'badge bg-[#AAEEC4] text-[#222222]';
+        }
       } else {
         dot.className = 'status-dot offline';
         aiModelLabel.textContent = 'Java Heuristics Engine';
@@ -578,6 +608,10 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
         if (authAiDot && authAiLabel) {
           authAiDot.style.backgroundColor = '#8a8a8a';
           authAiLabel.textContent = 'JAVA HEURISTICS ENGINE';
+        }
+        if (aiCopilotBadge) {
+          aiCopilotBadge.textContent = 'Heuristics';
+          aiCopilotBadge.className = 'badge bg-[#FFF083] text-[#222222]';
         }
       }
     } catch (err) {
@@ -1713,6 +1747,76 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     const totalFocusMins = Math.floor(p.focusSecondsToday / 60);
     pomodoroSummarySessions.innerHTML = `Sessions today: <strong class="text-[#222222]">${p.sessionsToday}</strong>`;
     pomodoroSummaryMinutes.innerHTML = `Focused: <strong class="text-[#222222]">${totalFocusMins}m</strong>`;
+  }
+
+  // ==================== PULSESCHED AI COPILOT ====================
+
+  const DEFAULT_COPILOT_GREETING = 'Ask me to <strong class="font-semibold">add a task</strong> (e.g. <em>&ldquo;Add prepare presentation 60m high priority&rdquo;</em>), <strong class="font-semibold">reschedule</strong> your day, <strong class="font-semibold">move</strong> a task to a time, or find open focus windows.';
+
+  function resetAiCopilotThread() {
+    if (!aiChatThread) return;
+    aiChatThread.innerHTML = `<div class="rounded-r-lg border-l-2 border-[#FA5D29] bg-white px-3 py-2 text-[#222222] shadow-sm">${DEFAULT_COPILOT_GREETING}</div>`;
+  }
+
+  function appendCopilotBubble(role, htmlContent) {
+    if (!aiChatThread) return null;
+    const bubble = document.createElement('div');
+    if (role === 'user') {
+      bubble.className = 'self-end max-w-[88%] rounded-lg bg-[#222222] px-3 py-2 font-medium text-white shadow-sm';
+      bubble.textContent = htmlContent;
+    } else {
+      bubble.className = 'rounded-r-lg border-l-2 border-[#FA5D29] bg-white px-3 py-2 text-[#222222] shadow-sm';
+      bubble.innerHTML = htmlContent;
+    }
+    aiChatThread.appendChild(bubble);
+    aiChatThread.scrollTop = aiChatThread.scrollHeight;
+    return bubble;
+  }
+
+  function formatCopilotReply(rawText) {
+    return escapeHtml(rawText || '')
+      .replace(/\*\*(.+?)\*\*/g, '<strong class="font-semibold text-[#222222]">$1</strong>')
+      .replace(/\n/g, '<br>');
+  }
+
+  async function sendCopilotPrompt(message) {
+    if (!message || !aiChatThread) return;
+    appendCopilotBubble('user', message);
+    const thinkingBubble = appendCopilotBubble('assistant', '<span class="text-[#666666]">Thinking &amp; analyzing your day...</span>');
+
+    aiChatSendBtn.disabled = true;
+    try {
+      const res = await apiFetch('/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message,
+          date: state.selectedDate
+        })
+      });
+
+      const data = await res.json();
+      if (thinkingBubble) {
+        thinkingBubble.innerHTML = formatCopilotReply(data.reply || 'Done.');
+      }
+
+      if (data.schedulePlan && data.schedulePlan.overallEnergyAlignmentScore !== undefined) {
+        overallAlignmentBadge.textContent = `Circadian alignment: ${data.schedulePlan.overallEnergyAlignmentScore}%`;
+      }
+
+      if (data.tasksUpdated) {
+        await Promise.all([loadTasks(), loadProfile(), loadHabitDrift()]);
+        renderHabitDrift();
+      }
+    } catch (err) {
+      console.error('Copilot chat error', err);
+      if (thinkingBubble) {
+        thinkingBubble.innerHTML = '<span class="text-[#c93e12]">Could not complete that request right now.</span>';
+      }
+    } finally {
+      aiChatSendBtn.disabled = false;
+      aiChatThread.scrollTop = aiChatThread.scrollHeight;
+    }
   }
 
   function formatDisplayDate(dateStr) {
