@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.taskplanner.model.Enums;
 import com.taskplanner.model.RoutineAnchor;
 import com.taskplanner.model.Task;
+import com.taskplanner.model.UserAccount;
 import com.taskplanner.model.UserProfile;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,8 +23,8 @@ import java.util.*;
 
 /**
  * SQLite persistence service backed by taskplanner.db.
- * Maps application tasks, schedules, productivity summaries, routine anchors,
- * and learned behavioral profiles into relational SQLite tables.
+ * Supports multi-user accounts, persistent auth sessions, and isolated
+ * tasks, schedules, productivity summaries, routine anchors, and learned profiles per user_id.
  */
 @Service
 public class SqliteStorageService {
@@ -49,7 +50,11 @@ public class SqliteStorageService {
         }
         this.jdbcUrl = "jdbc:sqlite:" + dbPath;
         this.defaultUserId = initSchemaAndDefaultUser();
-        log.info("SQLite persistence initialized at {} (user_id={})", dbPath, defaultUserId);
+        log.info("SQLite persistence initialized at {} (default user_id={})", dbPath, defaultUserId);
+    }
+
+    public int getDefaultUserId() {
+        return defaultUserId;
     }
 
     private Connection getConnection() throws SQLException {
@@ -126,7 +131,6 @@ public class SqliteStorageService {
             st.execute("CREATE INDEX IF NOT EXISTS idx_schedule_task ON Schedule(task_id)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_prod_user_date ON Productivity(user_id, record_date)");
 
-            // Companion tables preserving AuraRoutine behavioral & anchor fields
             st.execute("""
                 CREATE TABLE IF NOT EXISTS TaskMetadata (
                     task_uuid         TEXT PRIMARY KEY,
@@ -171,9 +175,19 @@ public class SqliteStorageService {
                 )
                 """);
 
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS AuthSession (
+                    token      TEXT PRIMARY KEY,
+                    user_id    INTEGER NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (user_id) REFERENCES "User"(user_id)
+                        ON DELETE CASCADE ON UPDATE CASCADE
+                )
+                """);
+
             st.executeUpdate(
                 "INSERT OR IGNORE INTO \"User\" (username, email, password_hash, full_name) " +
-                "VALUES ('" + DEFAULT_USERNAME + "', 'default@auraroutine.local', 'local-user', 'AuraRoutine User')"
+                "VALUES ('" + DEFAULT_USERNAME + "', 'default@pulsesched.local', 'local-user', 'Default User')"
             );
 
             try (PreparedStatement ps = conn.prepareStatement("SELECT user_id FROM \"User\" WHERE username = ?")) {
@@ -190,10 +204,129 @@ public class SqliteStorageService {
         }
     }
 
-    public synchronized boolean isInitialized() {
+    // ---------- USER & SESSION OPERATIONS ----------
+
+    public synchronized Optional<UserAccount> findUserByIdentifier(String identifier) {
+        if (identifier == null || identifier.isBlank()) return Optional.empty();
+        String trimmed = identifier.trim();
+        String sql = """
+            SELECT user_id, username, email, password_hash, full_name, created_at
+            FROM "User"
+            WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)
+            LIMIT 1
+            """;
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, trimmed);
+            ps.setString(2, trimmed);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return Optional.of(mapUser(rs));
+                }
+            }
+        } catch (SQLException e) {
+            log.error("Failed to query user by identifier {}: {}", identifier, e.getMessage());
+        }
+        return Optional.empty();
+    }
+
+    public synchronized Optional<UserAccount> findUserById(int userId) {
+        String sql = "SELECT user_id, username, email, password_hash, full_name, created_at FROM \"User\" WHERE user_id = ?";
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return Optional.of(mapUser(rs));
+                }
+            }
+        } catch (SQLException e) {
+            log.error("Failed to query user {}: {}", userId, e.getMessage());
+        }
+        return Optional.empty();
+    }
+
+    public synchronized UserAccount createUser(String username, String email, String fullName, String passwordHash) throws SQLException {
+        String sql = "INSERT INTO \"User\" (username, email, password_hash, full_name) VALUES (?, ?, ?, ?)";
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            ps.setString(1, username.trim());
+            ps.setString(2, email.trim());
+            ps.setString(3, passwordHash);
+            ps.setString(4, fullName != null && !fullName.isBlank() ? fullName.trim() : username.trim());
+            ps.executeUpdate();
+            try (ResultSet keys = ps.getGeneratedKeys()) {
+                if (keys.next()) {
+                    int newId = keys.getInt(1);
+                    return findUserById(newId).orElseThrow(() -> new SQLException("Created user missing"));
+                }
+            }
+        }
+        throw new SQLException("Creating user failed: no ID returned");
+    }
+
+    public synchronized void createSession(String token, int userId) {
+        String sql = "INSERT INTO AuthSession (token, user_id) VALUES (?, ?)";
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, token);
+            ps.setInt(2, userId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            log.error("Failed to create session: {}", e.getMessage());
+        }
+    }
+
+    public synchronized Optional<UserAccount> findUserBySessionToken(String token) {
+        if (token == null || token.isBlank()) return Optional.empty();
+        String sql = """
+            SELECT u.user_id, u.username, u.email, u.password_hash, u.full_name, u.created_at
+            FROM AuthSession s
+            JOIN "User" u ON u.user_id = s.user_id
+            WHERE s.token = ?
+            """;
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, token.trim());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return Optional.of(mapUser(rs));
+                }
+            }
+        } catch (SQLException e) {
+            log.error("Failed to validate session token: {}", e.getMessage());
+        }
+        return Optional.empty();
+    }
+
+    public synchronized void deleteSession(String token) {
+        if (token == null || token.isBlank()) return;
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement("DELETE FROM AuthSession WHERE token = ?")) {
+            ps.setString(1, token.trim());
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            log.error("Failed to delete session: {}", e.getMessage());
+        }
+    }
+
+    private UserAccount mapUser(ResultSet rs) throws SQLException {
+        return new UserAccount(
+                rs.getInt("user_id"),
+                rs.getString("username"),
+                rs.getString("email"),
+                rs.getString("full_name"),
+                rs.getString("password_hash"),
+                rs.getString("created_at")
+        );
+    }
+
+    // ---------- PROFILE & ANCHOR OPERATIONS ----------
+
+    public synchronized boolean isInitialized(int userId) {
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM BehavioralProfile WHERE user_id = ?")) {
-            ps.setInt(1, defaultUserId);
+            ps.setInt(1, userId);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next();
             }
@@ -202,10 +335,14 @@ public class SqliteStorageService {
         }
     }
 
-    public synchronized boolean hasAnyTasks() {
+    public synchronized boolean isInitialized() {
+        return isInitialized(defaultUserId);
+    }
+
+    public synchronized boolean hasAnyTasks(int userId) {
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM Task WHERE user_id = ? LIMIT 1")) {
-            ps.setInt(1, defaultUserId);
+            ps.setInt(1, userId);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next();
             }
@@ -214,22 +351,30 @@ public class SqliteStorageService {
         }
     }
 
-    public synchronized UserProfile loadProfile() {
+    public synchronized boolean hasAnyTasks() {
+        return hasAnyTasks(defaultUserId);
+    }
+
+    public synchronized UserProfile loadProfile(int userId) {
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement("SELECT profile_json FROM BehavioralProfile WHERE user_id = ?")) {
-            ps.setInt(1, defaultUserId);
+            ps.setInt(1, userId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
                     return objectMapper.readValue(rs.getString("profile_json"), UserProfile.class);
                 }
             }
         } catch (Exception e) {
-            log.warn("Could not load BehavioralProfile from SQLite: {}", e.getMessage());
+            log.warn("Could not load BehavioralProfile for user {}: {}", userId, e.getMessage());
         }
         return null;
     }
 
-    public synchronized void saveProfile(UserProfile profile) {
+    public synchronized UserProfile loadProfile() {
+        return loadProfile(defaultUserId);
+    }
+
+    public synchronized void saveProfile(int userId, UserProfile profile) {
         if (profile == null) return;
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement("""
@@ -239,20 +384,24 @@ public class SqliteStorageService {
                      profile_json = excluded.profile_json,
                      updated_at = CURRENT_TIMESTAMP
                  """)) {
-            ps.setInt(1, defaultUserId);
+            ps.setInt(1, userId);
             ps.setString(2, objectMapper.writeValueAsString(profile));
             ps.executeUpdate();
         } catch (Exception e) {
-            log.error("Failed to save BehavioralProfile to SQLite: {}", e.getMessage());
+            log.error("Failed to save BehavioralProfile for user {}: {}", userId, e.getMessage());
         }
     }
 
-    public synchronized List<RoutineAnchor> loadAnchors() {
+    public synchronized void saveProfile(UserProfile profile) {
+        saveProfile(defaultUserId, profile);
+    }
+
+    public synchronized List<RoutineAnchor> loadAnchors(int userId) {
         List<RoutineAnchor> list = new ArrayList<>();
         String sql = "SELECT * FROM RoutineAnchor WHERE user_id = ? ORDER BY start_time";
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setInt(1, defaultUserId);
+            ps.setInt(1, userId);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     RoutineAnchor anchor = new RoutineAnchor();
@@ -278,12 +427,16 @@ public class SqliteStorageService {
                 }
             }
         } catch (Exception e) {
-            log.error("Failed to load RoutineAnchors from SQLite: {}", e.getMessage());
+            log.error("Failed to load RoutineAnchors for user {}: {}", userId, e.getMessage());
         }
         return list;
     }
 
-    public synchronized void saveAnchor(RoutineAnchor anchor) {
+    public synchronized List<RoutineAnchor> loadAnchors() {
+        return loadAnchors(defaultUserId);
+    }
+
+    public synchronized void saveAnchor(int userId, RoutineAnchor anchor) {
         String sql = """
             INSERT INTO RoutineAnchor (anchor_id, user_id, name, category, start_time, end_time, flexible, days_of_week, notes)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -298,18 +451,18 @@ public class SqliteStorageService {
             """;
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-            bindAnchor(ps, anchor);
+            bindAnchor(ps, userId, anchor);
             ps.executeUpdate();
         } catch (SQLException e) {
             log.error("Failed to save RoutineAnchor {}: {}", anchor.getId(), e.getMessage());
         }
     }
 
-    public synchronized boolean deleteAnchor(String anchorId) {
+    public synchronized boolean deleteAnchor(int userId, String anchorId) {
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement("DELETE FROM RoutineAnchor WHERE anchor_id = ? AND user_id = ?")) {
             ps.setString(1, anchorId);
-            ps.setInt(2, defaultUserId);
+            ps.setInt(2, userId);
             return ps.executeUpdate() > 0;
         } catch (SQLException e) {
             log.error("Failed to delete RoutineAnchor {}: {}", anchorId, e.getMessage());
@@ -317,12 +470,12 @@ public class SqliteStorageService {
         }
     }
 
-    public synchronized void replaceAllAnchors(Collection<RoutineAnchor> anchors) {
+    public synchronized void replaceAllAnchors(int userId, Collection<RoutineAnchor> anchors) {
         try (Connection conn = getConnection()) {
             conn.setAutoCommit(false);
             try {
                 try (PreparedStatement del = conn.prepareStatement("DELETE FROM RoutineAnchor WHERE user_id = ?")) {
-                    del.setInt(1, defaultUserId);
+                    del.setInt(1, userId);
                     del.executeUpdate();
                 }
                 if (anchors != null && !anchors.isEmpty()) {
@@ -332,7 +485,7 @@ public class SqliteStorageService {
                         """;
                     try (PreparedStatement ps = conn.prepareStatement(sql)) {
                         for (RoutineAnchor anchor : anchors) {
-                            bindAnchor(ps, anchor);
+                            bindAnchor(ps, userId, anchor);
                             ps.addBatch();
                         }
                         ps.executeBatch();
@@ -344,13 +497,13 @@ public class SqliteStorageService {
                 throw e;
             }
         } catch (SQLException e) {
-            log.error("Failed to replace RoutineAnchors in SQLite: {}", e.getMessage());
+            log.error("Failed to replace RoutineAnchors for user {}: {}", userId, e.getMessage());
         }
     }
 
-    private void bindAnchor(PreparedStatement ps, RoutineAnchor anchor) throws SQLException {
+    private void bindAnchor(PreparedStatement ps, int userId, RoutineAnchor anchor) throws SQLException {
         ps.setString(1, anchor.getId());
-        ps.setInt(2, defaultUserId);
+        ps.setInt(2, userId);
         ps.setString(3, anchor.getName());
         ps.setString(4, anchor.getCategory() != null ? anchor.getCategory().name() : Enums.TaskCategory.REST_LEISURE.name());
         ps.setString(5, anchor.getStartTime().toString());
@@ -360,7 +513,9 @@ public class SqliteStorageService {
         ps.setString(9, anchor.getNotes());
     }
 
-    public synchronized List<Task> loadAllTasks() {
+    // ---------- TASK, SCHEDULE & PRODUCTIVITY OPERATIONS ----------
+
+    public synchronized List<Task> loadAllTasks(int userId) {
         List<Task> tasks = new ArrayList<>();
         String sql = """
             SELECT t.task_id, t.title, t.description, t.priority, t.status, t.due_date, t.estimated_minutes,
@@ -376,7 +531,7 @@ public class SqliteStorageService {
 
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setInt(1, defaultUserId);
+            ps.setInt(1, userId);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     Task task = new Task();
@@ -426,29 +581,33 @@ public class SqliteStorageService {
                 }
             }
         } catch (Exception e) {
-            log.error("Failed to load tasks from SQLite: {}", e.getMessage());
+            log.error("Failed to load tasks for user {}: {}", userId, e.getMessage());
         }
         return tasks;
     }
 
-    public synchronized void saveTask(Task task) {
-        saveTasks(Collections.singletonList(task));
+    public synchronized List<Task> loadAllTasks() {
+        return loadAllTasks(defaultUserId);
     }
 
-    public synchronized void saveTasks(Collection<Task> tasks) {
+    public synchronized void saveTask(int userId, Task task) {
+        saveTasks(userId, Collections.singletonList(task));
+    }
+
+    public synchronized void saveTasks(int userId, Collection<Task> tasks) {
         if (tasks == null || tasks.isEmpty()) return;
         try (Connection conn = getConnection()) {
             conn.setAutoCommit(false);
             Set<LocalDate> touchedDates = new HashSet<>();
             try {
                 for (Task task : tasks) {
-                    upsertTaskInternal(conn, task);
+                    upsertTaskInternal(conn, userId, task);
                     if (task.getScheduledDate() != null) {
                         touchedDates.add(task.getScheduledDate());
                     }
                 }
                 for (LocalDate date : touchedDates) {
-                    refreshProductivityForDate(conn, date);
+                    refreshProductivityForDate(conn, userId, date);
                 }
                 conn.commit();
             } catch (Exception e) {
@@ -456,15 +615,15 @@ public class SqliteStorageService {
                 throw e;
             }
         } catch (Exception e) {
-            log.error("Failed to save tasks to SQLite: {}", e.getMessage());
+            log.error("Failed to save tasks for user {}: {}", userId, e.getMessage());
         }
     }
 
-    public synchronized boolean deleteTask(String taskUuid, LocalDate affectedDate) {
+    public synchronized boolean deleteTask(int userId, String taskUuid, LocalDate affectedDate) {
         try (Connection conn = getConnection()) {
             conn.setAutoCommit(false);
             try {
-                Integer taskId = findTaskIdByUuid(conn, taskUuid);
+                Integer taskId = findTaskIdByUuid(conn, userId, taskUuid);
                 if (taskId == null && taskUuid != null && taskUuid.startsWith("db-")) {
                     try {
                         taskId = Integer.parseInt(taskUuid.substring(3));
@@ -477,11 +636,11 @@ public class SqliteStorageService {
                 int deleted;
                 try (PreparedStatement ps = conn.prepareStatement("DELETE FROM Task WHERE task_id = ? AND user_id = ?")) {
                     ps.setInt(1, taskId);
-                    ps.setInt(2, defaultUserId);
+                    ps.setInt(2, userId);
                     deleted = ps.executeUpdate();
                 }
                 if (deleted > 0 && affectedDate != null) {
-                    refreshProductivityForDate(conn, affectedDate);
+                    refreshProductivityForDate(conn, userId, affectedDate);
                 }
                 conn.commit();
                 return deleted > 0;
@@ -495,8 +654,8 @@ public class SqliteStorageService {
         }
     }
 
-    private void upsertTaskInternal(Connection conn, Task task) throws SQLException {
-        Integer taskId = findTaskIdByUuid(conn, task.getId());
+    private void upsertTaskInternal(Connection conn, int userId, Task task) throws SQLException {
+        Integer taskId = findTaskIdByUuid(conn, userId, task.getId());
         String dbPriority = mapPriorityToDb(task.getPriority());
         String dbStatus = mapStatusToDb(task.getStatus());
         String completedAt = "Completed".equals(dbStatus)
@@ -511,7 +670,7 @@ public class SqliteStorageService {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """;
             try (PreparedStatement ps = conn.prepareStatement(insertSql, Statement.RETURN_GENERATED_KEYS)) {
-                ps.setInt(1, defaultUserId);
+                ps.setInt(1, userId);
                 ps.setString(2, task.getTitle());
                 ps.setString(3, task.getDescription());
                 ps.setString(4, dbPriority);
@@ -531,7 +690,7 @@ public class SqliteStorageService {
             String updateSql = """
                 UPDATE Task
                 SET title = ?, description = ?, priority = ?, status = ?, due_date = ?, estimated_minutes = ?, completed_at = ?
-                WHERE task_id = ?
+                WHERE task_id = ? AND user_id = ?
                 """;
             try (PreparedStatement ps = conn.prepareStatement(updateSql)) {
                 ps.setString(1, task.getTitle());
@@ -543,6 +702,7 @@ public class SqliteStorageService {
                 else ps.setInt(6, estMinutes);
                 ps.setString(7, completedAt);
                 ps.setInt(8, taskId);
+                ps.setInt(9, userId);
                 ps.executeUpdate();
             }
         }
@@ -606,7 +766,7 @@ public class SqliteStorageService {
         }
     }
 
-    private void refreshProductivityForDate(Connection conn, LocalDate date) throws SQLException {
+    private void refreshProductivityForDate(Connection conn, int userId, LocalDate date) throws SQLException {
         String dateStr = date.toString();
         String aggSql = """
             SELECT
@@ -623,7 +783,7 @@ public class SqliteStorageService {
         int pending = 0;
         int focus = 0;
         try (PreparedStatement ps = conn.prepareStatement(aggSql)) {
-            ps.setInt(1, defaultUserId);
+            ps.setInt(1, userId);
             ps.setString(2, dateStr);
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
@@ -647,7 +807,7 @@ public class SqliteStorageService {
                 productivity_score = excluded.productivity_score
             """;
         try (PreparedStatement ps = conn.prepareStatement(upsertSql)) {
-            ps.setInt(1, defaultUserId);
+            ps.setInt(1, userId);
             ps.setString(2, dateStr);
             ps.setInt(3, done);
             ps.setInt(4, pending);
@@ -657,10 +817,17 @@ public class SqliteStorageService {
         }
     }
 
-    private Integer findTaskIdByUuid(Connection conn, String uuid) throws SQLException {
+    private Integer findTaskIdByUuid(Connection conn, int userId, String uuid) throws SQLException {
         if (uuid == null) return null;
-        try (PreparedStatement ps = conn.prepareStatement("SELECT task_id FROM TaskMetadata WHERE task_uuid = ?")) {
+        String sql = """
+            SELECT m.task_id
+            FROM TaskMetadata m
+            JOIN Task t ON t.task_id = m.task_id
+            WHERE m.task_uuid = ? AND t.user_id = ?
+            """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, uuid);
+            ps.setInt(2, userId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
                     return rs.getInt(1);

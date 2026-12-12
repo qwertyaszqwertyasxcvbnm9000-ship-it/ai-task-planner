@@ -6,6 +6,7 @@ import com.taskplanner.model.Enums;
 import com.taskplanner.model.HabitDriftReport;
 import com.taskplanner.model.SchedulePlan;
 import com.taskplanner.model.Task;
+import com.taskplanner.security.CurrentUserContext;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -16,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class TaskService {
 
-    private final Map<String, Task> tasksMap = new ConcurrentHashMap<>();
+    private final Map<Integer, Map<String, Task>> tasksByUser = new ConcurrentHashMap<>();
     private final UserProfileService profileService;
     private final BehavioralEngine behavioralEngine;
     private final OpenSourceAiService aiService;
@@ -31,20 +32,45 @@ public class TaskService {
         this.aiService = aiService;
         this.storageService = storageService;
 
-        if (storageService.hasAnyTasks()) {
-            for (Task t : storageService.loadAllTasks()) {
+        // Ensure default user has initial sample tasks on very first launch
+        int defaultUid = storageService.getDefaultUserId();
+        Map<String, Task> defaultTasks = new ConcurrentHashMap<>();
+        if (storageService.hasAnyTasks(defaultUid)) {
+            for (Task t : storageService.loadAllTasks(defaultUid)) {
                 if (t.getId() != null) {
-                    tasksMap.put(t.getId(), t);
+                    defaultTasks.put(t.getId(), t);
                 }
             }
+            tasksByUser.put(defaultUid, defaultTasks);
+        } else if (!storageService.isInitialized(defaultUid) || defaultUid == 1) {
+            // Only seed sample tasks if default user has no tasks yet
+            initSampleTasks(defaultUid, defaultTasks);
+            tasksByUser.put(defaultUid, defaultTasks);
+            storageService.saveTasks(defaultUid, defaultTasks.values());
+            profileService.persistProfile(defaultUid);
         } else {
-            initSampleTasks();
-            storageService.saveTasks(getAllTasks());
-            profileService.persistProfile();
+            tasksByUser.put(defaultUid, defaultTasks);
         }
     }
 
-    private void initSampleTasks() {
+    private int activeUserId() {
+        Integer uid = CurrentUserContext.getUserId();
+        return uid != null ? uid : storageService.getDefaultUserId();
+    }
+
+    private Map<String, Task> getTasksMapForUser(int userId) {
+        return tasksByUser.computeIfAbsent(userId, uid -> {
+            Map<String, Task> loaded = new ConcurrentHashMap<>();
+            for (Task t : storageService.loadAllTasks(uid)) {
+                if (t.getId() != null) {
+                    loaded.put(t.getId(), t);
+                }
+            }
+            return loaded;
+        });
+    }
+
+    private void initSampleTasks(int userId, Map<String, Task> targetMap) {
         LocalDate today = LocalDate.now();
 
         Task t1 = new Task("Architect Core AI Engine & Scheduling Constraints", 90, Enums.TaskCategory.DEEP_WORK, Enums.Priority.HIGH);
@@ -67,13 +93,12 @@ public class TaskService {
         t5.setEnergyDemand(Enums.EnergyDemand.LOW);
         t5.setScheduledDate(today);
 
-        tasksMap.put(t1.getId(), t1);
-        tasksMap.put(t2.getId(), t2);
-        tasksMap.put(t3.getId(), t3);
-        tasksMap.put(t4.getId(), t4);
-        tasksMap.put(t5.getId(), t5);
+        targetMap.put(t1.getId(), t1);
+        targetMap.put(t2.getId(), t2);
+        targetMap.put(t3.getId(), t3);
+        targetMap.put(t4.getId(), t4);
+        targetMap.put(t5.getId(), t5);
 
-        // Pre-seed some past completed tasks to showcase habit learning & drift analytics
         LocalDate yesterday = today.minusDays(1);
         Task past1 = new Task("Complete Quarterly OKR Review", 60, Enums.TaskCategory.DEEP_WORK, Enums.Priority.HIGH);
         past1.setScheduledDate(yesterday);
@@ -84,8 +109,8 @@ public class TaskService {
         past1.setActualMinutes(75);
         past1.setStatus(Enums.TaskStatus.COMPLETED);
         past1.setFeedbackRating(Enums.FeedbackRating.FELT_RUSHED);
-        tasksMap.put(past1.getId(), past1);
-        behavioralEngine.recordTaskCompletion(profileService.getProfile(), past1);
+        targetMap.put(past1.getId(), past1);
+        behavioralEngine.recordTaskCompletion(profileService.getProfile(userId), past1);
 
         Task past2 = new Task("Organize Cloud Server Invoices", 30, Enums.TaskCategory.ADMINISTRATIVE, Enums.Priority.LOW);
         past2.setScheduledDate(yesterday);
@@ -96,20 +121,22 @@ public class TaskService {
         past2.setActualMinutes(20);
         past2.setStatus(Enums.TaskStatus.COMPLETED);
         past2.setFeedbackRating(Enums.FeedbackRating.EASY_FAST);
-        tasksMap.put(past2.getId(), past2);
-        behavioralEngine.recordTaskCompletion(profileService.getProfile(), past2);
+        targetMap.put(past2.getId(), past2);
+        behavioralEngine.recordTaskCompletion(profileService.getProfile(userId), past2);
     }
 
     public List<Task> getAllTasks() {
-        List<Task> list = new ArrayList<>(tasksMap.values());
+        int userId = activeUserId();
+        List<Task> list = new ArrayList<>(getTasksMapForUser(userId).values());
         list.sort(Comparator.comparing(Task::getScheduledDate, Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparing(Task::getScheduledStartTime, Comparator.nullsLast(Comparator.naturalOrder())));
         return list;
     }
 
     public List<Task> getTasksForDate(LocalDate date) {
+        int userId = activeUserId();
         List<Task> list = new ArrayList<>();
-        for (Task t : tasksMap.values()) {
+        for (Task t : getTasksMapForUser(userId).values()) {
             if (date.equals(t.getScheduledDate())) {
                 list.add(t);
             }
@@ -119,10 +146,11 @@ public class TaskService {
     }
 
     public Task getTaskById(String id) {
-        return tasksMap.get(id);
+        return getTasksMapForUser(activeUserId()).get(id);
     }
 
     public Task saveTask(Task task) {
+        int userId = activeUserId();
         if (task.getId() == null || task.getId().isEmpty()) {
             task.setId(UUID.randomUUID().toString());
         }
@@ -132,44 +160,50 @@ public class TaskService {
         if (task.getEnergyDemand() == null && task.getCategory() != null) {
             task.setEnergyDemand(task.getCategory().getTypicalEnergy());
         }
-        tasksMap.put(task.getId(), task);
-        storageService.saveTask(task);
+        getTasksMapForUser(userId).put(task.getId(), task);
+        storageService.saveTask(userId, task);
         return task;
     }
 
     public boolean deleteTask(String id) {
-        Task removed = tasksMap.remove(id);
+        int userId = activeUserId();
+        Task removed = getTasksMapForUser(userId).remove(id);
         if (removed != null) {
-            storageService.deleteTask(id, removed.getScheduledDate());
+            storageService.deleteTask(userId, id, removed.getScheduledDate());
             return true;
         }
         return false;
     }
 
     public SchedulePlan scheduleDay(LocalDate date, ScheduleRequest request) {
-        int buffer = request != null && request.getBufferMinutes() != null ? request.getBufferMinutes() : profileService.getProfile().getDefaultBufferMinutes();
+        int userId = activeUserId();
+        int buffer = request != null && request.getBufferMinutes() != null
+                ? request.getBufferMinutes()
+                : profileService.getProfile(userId).getDefaultBufferMinutes();
         List<Task> tasksForDay = getTasksForDate(date);
         SchedulePlan plan = aiService.generateOptimalSchedule(
                 date,
                 tasksForDay,
-                profileService.getRoutineAnchors(),
-                profileService.getProfile(),
+                profileService.getRoutineAnchors(userId),
+                profileService.getProfile(userId),
                 buffer
         );
 
-        // Update task storage with scheduled times
         if (plan.getScheduledTasks() != null) {
+            Map<String, Task> userTasks = getTasksMapForUser(userId);
             for (Task t : plan.getScheduledTasks()) {
-                tasksMap.put(t.getId(), t);
+                userTasks.put(t.getId(), t);
             }
-            storageService.saveTasks(plan.getScheduledTasks());
+            storageService.saveTasks(userId, plan.getScheduledTasks());
         }
 
         return plan;
     }
 
     public Task recordFeedback(TaskFeedbackRequest feedback) {
-        Task task = tasksMap.get(feedback.getTaskId());
+        int userId = activeUserId();
+        Map<String, Task> userTasks = getTasksMapForUser(userId);
+        Task task = userTasks.get(feedback.getTaskId());
         if (task == null) {
             throw new IllegalArgumentException("Task not found: " + feedback.getTaskId());
         }
@@ -194,17 +228,20 @@ public class TaskService {
         }
 
         task.setStatus(Enums.TaskStatus.COMPLETED);
-        tasksMap.put(task.getId(), task);
+        userTasks.put(task.getId(), task);
 
-        // Trigger AI / statistical behavioral learning
-        behavioralEngine.recordTaskCompletion(profileService.getProfile(), task);
-        storageService.saveTask(task);
-        profileService.persistProfile();
+        behavioralEngine.recordTaskCompletion(profileService.getProfile(userId), task);
+        storageService.saveTask(userId, task);
+        profileService.persistProfile(userId);
 
         return task;
     }
 
     public HabitDriftReport getHabitDriftReport() {
-        return behavioralEngine.analyzeHabitDrift(profileService.getProfile(), new ArrayList<>(tasksMap.values()));
+        int userId = activeUserId();
+        return behavioralEngine.analyzeHabitDrift(
+                profileService.getProfile(userId),
+                new ArrayList<>(getTasksMapForUser(userId).values())
+        );
     }
 }

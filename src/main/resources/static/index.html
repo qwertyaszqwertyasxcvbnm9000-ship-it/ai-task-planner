@@ -3,17 +3,26 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AuraRoutine | AI Behavioral Daily Task Scheduler</title>
+  <title>PulseSched | AI Behavioral Daily Task Scheduler</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Geist:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=Manrope:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script>
     tailwind.config = {
       darkMode: 'class',
       theme: { extend: {
-        fontFamily: { sans: ['Geist', 'system-ui', 'sans-serif'], display: ['"Bricolage Grotesque"', 'Geist', 'sans-serif'] },
-        colors: { ink: '#0d0f12', tile: '#14171c', line: '#242932', sun: '#f4b740', lagoon: '#5cd6c8' }
+        fontFamily: {
+          sans: ['Geist', 'system-ui', 'sans-serif'],
+          display: ['"Bricolage Grotesque"', 'Geist', 'sans-serif'],
+          noir: ['Anton', 'Impact', 'sans-serif'],
+          manrope: ['Manrope', 'system-ui', 'sans-serif'],
+          serif: ['"Instrument Serif"', 'Georgia', 'serif']
+        },
+        colors: {
+          ink: '#0d0f12', tile: '#14171c', line: '#242932', sun: '#f4b740', lagoon: '#5cd6c8',
+          noir: '#050505', noirPanel: '#0d0d0d', noirRaised: '#141414', noirHair: '#1e1e1e', bone: '#ededed'
+        }
       } }
     };
   </script>
@@ -127,11 +136,285 @@
 
       .dropzone { @apply mt-3 flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-white/15 bg-white/[0.03] px-3 py-3 text-center text-xs text-zinc-400 backdrop-blur-md transition hover:border-sun/60 hover:bg-sun/[0.05] hover:text-zinc-200; }
       .dropzone.dragover { @apply border-sun bg-sun/15 text-sun; }
+
+      /* Premium Barber Shop Noir Login Theme */
+      .noir-canvas {
+        font-family: 'Manrope', system-ui, sans-serif;
+        background-color: #050505;
+        background-image:
+          radial-gradient(70% 70% at 50% 44%, rgba(24, 24, 24, 0.95) 0%, rgba(8, 8, 8, 0.96) 58%, #030303 100%),
+          repeating-linear-gradient(90deg, transparent 0, transparent 119px, rgba(255, 255, 255, 0.03) 120px);
+        color: #ededed;
+      }
+      .noir-sheen {
+        background-image:
+          radial-gradient(120% 80% at 20% 0%, rgba(255, 255, 255, 0.06), transparent 60%),
+          repeating-linear-gradient(115deg, transparent 0 12px, rgba(255, 255, 255, 0.014) 12px 24px),
+          linear-gradient(160deg, #141414 0%, #0a0a0a 100%);
+      }
+      .noir-panel {
+        background: linear-gradient(155deg, #111111 0%, #090909 100%);
+        border: 1px solid #1e1e1e;
+        border-radius: 4px;
+      }
+      .noir-chrome {
+        background: linear-gradient(168deg, #ffffff 0%, #dcdcdc 22%, #ffffff 40%, #b8b8b8 58%, #f7f7f7 74%, #cfcfcf 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      .noir-hollow {
+        color: transparent;
+        -webkit-text-stroke: 1.25px #ededed;
+      }
+      .noir-rule {
+        height: 1px;
+        background: linear-gradient(90deg, transparent, #3a3a3a, #d9d9d9, #3a3a3a, transparent);
+      }
+      .noir-input {
+        width: 100%;
+        background: #070707;
+        border: 1px solid #1e1e1e;
+        border-radius: 2px;
+        padding: 12px 14px;
+        font-family: 'Manrope', system-ui, sans-serif;
+        font-size: 0.9rem;
+        color: #ededed;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+      }
+      .noir-input::placeholder { color: #5a5a5a; }
+      .noir-input:focus {
+        outline: none;
+        border-color: #ededed;
+        background: #0b0b0b;
+      }
+      .noir-btn-solid {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        background: #ededed;
+        color: #050505;
+        border: 1px solid #ededed;
+        border-radius: 2px;
+        padding: 13px 22px;
+        font-family: 'Manrope', system-ui, sans-serif;
+        font-size: 0.78rem;
+        font-weight: 800;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+        transition: background-color 0.15s ease, transform 0.15s ease;
+      }
+      .noir-btn-solid:hover { background: #ffffff; }
+      .noir-btn-solid:disabled { opacity: 0.5; cursor: not-allowed; }
+      .noir-btn-ghost {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        background: transparent;
+        color: #ededed;
+        border: 1px solid #2b2b2b;
+        border-radius: 2px;
+        padding: 12px 20px;
+        font-family: 'Manrope', system-ui, sans-serif;
+        font-size: 0.76rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+      }
+      .noir-btn-ghost:hover { border-color: #ededed; background: rgba(255, 255, 255, 0.04); }
+      @keyframes noirSpin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+      .noir-seal-ring { animation: noirSpin 28s linear infinite; }
     }
   </style>
 </head>
 <body>
 
+  <!-- Premium Barber Shop Noir Login Screen -->
+  <section id="auth-screen" class="noir-canvas relative flex min-h-screen flex-col justify-between overflow-x-hidden">
+    <!-- Top Noir Bar -->
+    <div class="mx-auto flex w-full max-w-[1360px] items-center justify-between border-b border-[#1e1e1e] px-6 py-5">
+      <div class="flex items-center gap-4">
+        <div class="relative grid h-14 w-14 place-items-center rounded-full border border-[#2a2a2a] bg-[#080808]" aria-hidden="true">
+          <svg viewBox="0 0 100 100" class="noir-seal-ring h-12 w-12">
+            <defs>
+              <path id="noir-crest-path" d="M 50, 50 m -36, 0 a 36,36 0 1,1 72,0 a 36,36 0 1,1 -72,0"/>
+            </defs>
+            <text fill="#c4c4c4" font-size="8.2" font-family="Manrope, sans-serif" font-weight="700" letter-spacing="2.4">
+              <textPath href="#noir-crest-path">PULSESCHED • NOIR ACCESS • DAILY VAULT •</textPath>
+            </text>
+          </svg>
+          <span class="absolute font-serif text-xl italic text-[#ededed]">P</span>
+        </div>
+        <div>
+          <div class="font-noir text-xl uppercase tracking-[0.06em] text-[#ededed]">PULSESCHED</div>
+          <div class="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#8a8a8a]">Personal Routine Architecture</div>
+        </div>
+      </div>
+
+      <div id="auth-ai-pill" class="flex items-center gap-2 rounded-full border border-[#1e1e1e] bg-[#0d0d0d] px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[#8a8a8a]">
+        <span id="auth-ai-dot" class="h-1.5 w-1.5 rounded-full bg-[#b0705f]"></span>
+        <span id="auth-ai-label">CHECKING ENGINE</span>
+      </div>
+    </div>
+
+    <!-- Main Split Editorial Grid -->
+    <div class="mx-auto grid w-full max-w-[1360px] flex-1 grid-cols-1 items-center gap-12 px-6 py-12 lg:grid-cols-12">
+      <!-- Left Editorial Showcase -->
+      <div class="lg:col-span-7">
+        <p class="mb-4 text-xs font-bold uppercase tracking-[0.22em] text-[#8a8a8a]">
+          CIRCADIAN ENGINE • MEMBER ACCESS
+        </p>
+
+        <h1 class="font-noir text-[clamp(3.6rem,8vw,6.8rem)] uppercase leading-[0.94] tracking-[0.01em]">
+          <span class="noir-chrome block">MASTER</span>
+          <span class="noir-hollow block">YOUR DAY.</span>
+        </h1>
+
+        <p class="mt-6 max-w-[46ch] font-serif text-2xl italic leading-snug text-[#c4c4c4]">
+          Precision daily scheduling shaped around your habits, cognitive energy peaks, and private routine.
+        </p>
+
+        <div class="noir-rule my-8 max-w-xl"></div>
+
+        <div class="grid max-w-xl grid-cols-1 gap-6 sm:grid-cols-3">
+          <div class="border-t border-[#1e1e1e] pt-3">
+            <div class="text-[11px] font-extrabold uppercase tracking-[0.16em] text-[#ededed]">01 / PRIVATE PROFILE</div>
+            <p class="mt-1.5 text-xs leading-relaxed text-[#8a8a8a]">Isolated tasks, routine anchors, and learned speeds saved per user in SQLite.</p>
+          </div>
+          <div class="border-t border-[#1e1e1e] pt-3">
+            <div class="text-[11px] font-extrabold uppercase tracking-[0.16em] text-[#ededed]">02 / LOCAL LLM</div>
+            <p class="mt-1.5 text-xs leading-relaxed text-[#8a8a8a]">Runs natively on Ollama or pure Java circadian heuristics completely offline.</p>
+          </div>
+          <div class="border-t border-[#1e1e1e] pt-3">
+            <div class="text-[11px] font-extrabold uppercase tracking-[0.16em] text-[#ededed]">03 / ZERO DRIFT</div>
+            <p class="mt-1.5 text-xs leading-relaxed text-[#8a8a8a]">Bayesian velocity scaling adapts durations automatically from your feedback.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Noir Auth Card -->
+      <div class="lg:col-span-5">
+        <div class="noir-panel noir-sheen p-7 sm:p-9">
+          <!-- Error / Info Banner -->
+          <div id="auth-alert" class="mb-5 hidden border border-[#3a3a3a] bg-[#070707] px-4 py-3 text-xs text-[#ededed]">
+            <div class="flex items-center gap-2">
+              <span id="auth-alert-dot" class="h-1.5 w-1.5 shrink-0 rounded-full bg-[#b0705f]"></span>
+              <span id="auth-alert-text"></span>
+            </div>
+          </div>
+
+          <!-- View 1: Sign In -->
+          <div id="auth-login-view">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8a8a8a]">01 — MEMBER SIGN IN</span>
+              <span class="text-[11px] uppercase tracking-[0.14em] text-[#7a7a7a]">SQLite Vault</span>
+            </div>
+            <h2 class="mt-2 font-noir text-3xl uppercase tracking-[0.03em] text-[#ededed]">ENTER YOUR PROFILE</h2>
+            <p class="mt-1 text-xs text-[#8a8a8a]">Sign in to restore your personal routine anchors, tasks, and circadian curve.</p>
+
+            <form id="login-form" class="mt-6 space-y-4">
+              <div>
+                <label for="login-identifier" class="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.16em] text-[#8a8a8a]">Username or Email</label>
+                <input type="text" id="login-identifier" class="noir-input" placeholder="mohan" autocomplete="username" required>
+              </div>
+              <div>
+                <label for="login-password" class="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.16em] text-[#8a8a8a]">Password</label>
+                <input type="password" id="login-password" class="noir-input" placeholder="••••••••" autocomplete="current-password" required>
+              </div>
+              <button type="submit" id="login-submit-btn" class="noir-btn-solid w-full">
+                <span>Sign In</span>
+                <span>→</span>
+              </button>
+            </form>
+
+            <div class="noir-rule my-6"></div>
+
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-xs text-[#8a8a8a]">New to PulseSched?</span>
+              <button type="button" id="show-register-btn" class="noir-btn-ghost !py-2 !px-3.5 !text-[11px]">
+                Create Profile
+              </button>
+            </div>
+          </div>
+
+          <!-- View 2: User Does Not Exist Confirmation -->
+          <div id="auth-confirm-create-view" class="hidden">
+            <div class="flex items-center gap-2">
+              <span class="h-2 w-2 rounded-full bg-[#b0705f]"></span>
+              <span class="text-[11px] font-bold uppercase tracking-[0.18em] text-[#c4c4c4]">PROFILE NOT FOUND</span>
+            </div>
+            <h2 class="mt-3 font-noir text-3xl uppercase tracking-[0.03em] text-[#ededed]">CREATE A NEW USER?</h2>
+            <p class="mt-3 text-sm leading-relaxed text-[#c4c4c4]">
+              No existing profile was found for <strong id="confirm-identifier-label" class="text-white"></strong>. Would you like to create a new user account and initialize your personal routine?
+            </p>
+
+            <div class="mt-6 flex flex-col gap-3">
+              <button type="button" id="confirm-create-yes-btn" class="noir-btn-solid w-full">
+                <span>Yes, Create New User</span>
+                <span>→</span>
+              </button>
+              <button type="button" id="confirm-create-no-btn" class="noir-btn-ghost w-full">
+                <span>No, Try Another Account</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- View 3: Create New User -->
+          <div id="auth-register-view" class="hidden">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8a8a8a]">02 — NEW MEMBER PROFILE</span>
+              <span class="text-[11px] uppercase tracking-[0.14em] text-[#7bc795]">Isolated Profile</span>
+            </div>
+            <h2 class="mt-2 font-noir text-3xl uppercase tracking-[0.03em] text-[#ededed]">CREATE ACCOUNT</h2>
+            <p class="mt-1 text-xs text-[#8a8a8a]">Set up your private workspace stored locally in SQLite.</p>
+
+            <form id="register-form" class="mt-5 space-y-3.5">
+              <div>
+                <label for="reg-username" class="mb-1 block text-[11px] font-bold uppercase tracking-[0.16em] text-[#8a8a8a]">Username</label>
+                <input type="text" id="reg-username" class="noir-input" placeholder="e.g. mohan" minlength="2" required>
+              </div>
+              <div>
+                <label for="reg-fullname" class="mb-1 block text-[11px] font-bold uppercase tracking-[0.16em] text-[#8a8a8a]">Full Name</label>
+                <input type="text" id="reg-fullname" class="noir-input" placeholder="e.g. Mohan Achar">
+              </div>
+              <div>
+                <label for="reg-email" class="mb-1 block text-[11px] font-bold uppercase tracking-[0.16em] text-[#8a8a8a]">Email</label>
+                <input type="email" id="reg-email" class="noir-input" placeholder="mohan@example.com" required>
+              </div>
+              <div>
+                <label for="reg-password" class="mb-1 block text-[11px] font-bold uppercase tracking-[0.16em] text-[#8a8a8a]">Password</label>
+                <input type="password" id="reg-password" class="noir-input" placeholder="Minimum 4 characters" minlength="4" required>
+              </div>
+              <button type="submit" id="register-submit-btn" class="noir-btn-solid mt-2 w-full">
+                <span>Create Profile &amp; Enter</span>
+                <span>→</span>
+              </button>
+            </form>
+
+            <div class="noir-rule my-5"></div>
+
+            <button type="button" id="show-login-btn" class="noir-btn-ghost w-full">
+              <span>← Back to Sign In</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Footer Micro-Bar -->
+    <div class="mx-auto flex w-full max-w-[1360px] flex-wrap items-center justify-between gap-2 border-t border-[#1e1e1e] px-6 py-4 text-[11px] uppercase tracking-[0.16em] text-[#7a7a7a]">
+      <span>Noir Access • Java Spring Boot + SQLite</span>
+      <span>100% Local Privacy • Zero External Cloud</span>
+    </div>
+  </section>
+
+  <!-- Main Authenticated Dashboard Shell -->
+  <div id="app-shell" class="hidden">
   <header class="sticky top-0 z-40 border-b border-white/10 bg-[#090c12]/65 backdrop-blur-xl">
     <div class="mx-auto flex max-w-[1500px] flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
     <div class="flex items-center gap-3">
@@ -139,7 +422,7 @@
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 18a9 9 0 0 1 18 0"/><path d="M12 4v3M4.9 8.9l2 2M19.1 8.9l-2 2M2 18h20"/></svg>
       </div>
       <div>
-        <h1 class="font-display text-xl font-bold leading-tight text-zinc-100">AuraRoutine</h1>
+        <h1 class="font-display text-xl font-bold leading-tight text-zinc-100">PulseSched</h1>
         <p class="text-sm text-zinc-400">AI behavioral routine scheduler</p>
       </div>
     </div>
@@ -167,6 +450,13 @@
 
       <a id="export-ics-btn" class="btn-secondary" href="/api/calendar/export.ics" download>Export .ics</a>
       <button id="smart-schedule-btn" class="btn-primary"><span>✨</span> Smart Schedule Day</button>
+
+      <div class="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.06] py-1 pl-3 pr-1.5 backdrop-blur-md">
+        <span id="user-profile-pill" class="text-xs font-medium text-zinc-200">@user</span>
+        <button id="logout-btn" type="button" class="rounded-full border border-white/10 bg-white/[0.08] px-2.5 py-1 text-[11px] font-semibold text-zinc-300 transition hover:border-white/20 hover:bg-white/[0.15] hover:text-white" title="Sign out and switch profile">
+          Sign out
+        </button>
+      </div>
     </div>
     </div>
   </header>
@@ -377,11 +667,11 @@
         <input type="number" id="modal-actual-minutes" class="form-control" value="45" min="5" max="480">
 
         <span class="field-label mt-4">How did the timing feel?</span>
-        <div class="grid grid-cols-2 gap-2">
-          <div class="feedback-btn active" data-rating="JUST_RIGHT">✨ Just right</div>
-          <div class="feedback-btn" data-rating="FELT_RUSHED">⏳ Felt rushed</div>
-          <div class="feedback-btn" data-rating="TOOK_LONGER">📈 Took longer</div>
-          <div class="feedback-btn" data-rating="EASY_FAST">⚡ Finished early</div>
+        <div class="grid grid-cols-2 gap-2" role="group" aria-label="Task timing feedback">
+          <button type="button" class="feedback-btn active" data-rating="JUST_RIGHT" aria-pressed="true">✨ Just right</button>
+          <button type="button" class="feedback-btn" data-rating="FELT_RUSHED" aria-pressed="false">⏳ Felt rushed</button>
+          <button type="button" class="feedback-btn" data-rating="TOOK_LONGER" aria-pressed="false">📈 Took longer</button>
+          <button type="button" class="feedback-btn" data-rating="EASY_FAST" aria-pressed="false">⚡ Finished early</button>
         </div>
 
         <label for="modal-notes" class="field-label mt-4">Notes (optional)</label>
@@ -444,6 +734,7 @@
         </div>
       </form>
     </div>
+  </div>
   </div>
 
   <script src="/app.js"></script>

@@ -1,6 +1,8 @@
 // AuraRoutine Frontend Application
 document.addEventListener('DOMContentLoaded', () => {
   const state = {
+    currentUser: null,
+    pendingRegister: null,
     selectedDate: getTodayLocalDate(),
     tasks: [],
     anchors: [],
@@ -14,6 +16,35 @@ document.addEventListener('DOMContentLoaded', () => {
     hideCompletedTasks: false,
     uploadedFormatHint: 'AUTO'
   };
+
+  // Auth DOM Elements
+  const authScreen = document.getElementById('auth-screen');
+  const appShell = document.getElementById('app-shell');
+  const authAlert = document.getElementById('auth-alert');
+  const authAlertDot = document.getElementById('auth-alert-dot');
+  const authAlertText = document.getElementById('auth-alert-text');
+  const authLoginView = document.getElementById('auth-login-view');
+  const authConfirmCreateView = document.getElementById('auth-confirm-create-view');
+  const authRegisterView = document.getElementById('auth-register-view');
+  const loginForm = document.getElementById('login-form');
+  const loginIdentifier = document.getElementById('login-identifier');
+  const loginPassword = document.getElementById('login-password');
+  const loginSubmitBtn = document.getElementById('login-submit-btn');
+  const registerForm = document.getElementById('register-form');
+  const regUsername = document.getElementById('reg-username');
+  const regFullname = document.getElementById('reg-fullname');
+  const regEmail = document.getElementById('reg-email');
+  const regPassword = document.getElementById('reg-password');
+  const registerSubmitBtn = document.getElementById('register-submit-btn');
+  const showRegisterBtn = document.getElementById('show-register-btn');
+  const showLoginBtn = document.getElementById('show-login-btn');
+  const confirmIdentifierLabel = document.getElementById('confirm-identifier-label');
+  const confirmCreateYesBtn = document.getElementById('confirm-create-yes-btn');
+  const confirmCreateNoBtn = document.getElementById('confirm-create-no-btn');
+  const authAiDot = document.getElementById('auth-ai-dot');
+  const authAiLabel = document.getElementById('auth-ai-label');
+  const userProfilePill = document.getElementById('user-profile-pill');
+  const logoutBtn = document.getElementById('logout-btn');
 
   // DOM Elements
   const dateInput = document.getElementById('current-date-input');
@@ -83,7 +114,8 @@ document.addEventListener('DOMContentLoaded', () => {
   dateInput.value = state.selectedDate;
   updateExportLink();
   initEventListeners();
-  loadAll();
+  checkAiStatus();
+  checkSession();
 
   function getTodayLocalDate() {
     const now = new Date();
@@ -92,6 +124,51 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function initEventListeners() {
+    // Auth listeners
+    loginForm.addEventListener('submit', handleLogin);
+    registerForm.addEventListener('submit', handleRegister);
+    logoutBtn.addEventListener('click', handleLogout);
+
+    showRegisterBtn.addEventListener('click', () => {
+      clearAuthAlert();
+      showAuthView('register');
+      regUsername.focus();
+    });
+
+    showLoginBtn.addEventListener('click', () => {
+      clearAuthAlert();
+      showAuthView('login');
+      loginIdentifier.focus();
+    });
+
+    confirmCreateYesBtn.addEventListener('click', () => {
+      clearAuthAlert();
+      if (state.pendingRegister) {
+        const idVal = state.pendingRegister.identifier || '';
+        if (idVal.includes('@')) {
+          regEmail.value = idVal;
+          regUsername.value = idVal.split('@')[0].replace(/[^a-zA-Z0-9_.-]/g, '');
+        } else {
+          regUsername.value = idVal;
+          regEmail.value = '';
+        }
+        regPassword.value = state.pendingRegister.password || '';
+      }
+      showAuthView('register');
+      if (!regUsername.value) regUsername.focus();
+      else if (!regFullname.value) regFullname.focus();
+      else if (!regEmail.value) regEmail.focus();
+      else regPassword.focus();
+    });
+
+    confirmCreateNoBtn.addEventListener('click', () => {
+      clearAuthAlert();
+      state.pendingRegister = null;
+      loginPassword.value = '';
+      showAuthView('login');
+      loginIdentifier.focus();
+    });
+
     dateInput.addEventListener('change', (e) => {
       state.selectedDate = e.target.value;
       updateExportLink();
@@ -244,6 +321,158 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     exportIcsBtn.href = `/api/calendar/export.ics?date=${state.selectedDate}`;
   }
 
+  function showAuthView(viewName) {
+    authLoginView.classList.toggle('hidden', viewName !== 'login');
+    authConfirmCreateView.classList.toggle('hidden', viewName !== 'confirm');
+    authRegisterView.classList.toggle('hidden', viewName !== 'register');
+  }
+
+  function showAuthAlert(message, isSuccess = false) {
+    authAlertText.textContent = message;
+    authAlertDot.style.backgroundColor = isSuccess ? '#7bc795' : '#b0705f';
+    authAlert.classList.remove('hidden');
+  }
+
+  function clearAuthAlert() {
+    authAlert.classList.add('hidden');
+    authAlertText.textContent = '';
+  }
+
+  async function apiFetch(url, options = {}) {
+    const res = await fetch(url, { credentials: 'same-origin', ...options });
+    if (res.status === 401) {
+      exitToLogin('Your session expired. Please sign in again.');
+      throw new Error('Unauthorized');
+    }
+    return res;
+  }
+
+  async function checkSession() {
+    try {
+      const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.authenticated && data.user) {
+          await enterAuthenticatedApp(data.user);
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn('Session check error', err);
+    }
+    showAuthView('login');
+    authScreen.classList.remove('hidden');
+    appShell.classList.add('hidden');
+  }
+
+  async function enterAuthenticatedApp(user) {
+    state.currentUser = user;
+    state.pendingRegister = null;
+    clearAuthAlert();
+    const display = user.fullName && user.fullName !== user.username
+      ? `${user.fullName} (@${user.username})`
+      : `@${user.username}`;
+    userProfilePill.textContent = display;
+
+    authScreen.classList.add('hidden');
+    appShell.classList.remove('hidden');
+    await loadAll();
+  }
+
+  function exitToLogin(noticeMsg) {
+    state.currentUser = null;
+    state.tasks = [];
+    state.anchors = [];
+    state.profile = null;
+    state.habitDrift = null;
+    appShell.classList.add('hidden');
+    authScreen.classList.remove('hidden');
+    showAuthView('login');
+    loginForm.reset();
+    registerForm.reset();
+    if (noticeMsg) showAuthAlert(noticeMsg, false);
+  }
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    clearAuthAlert();
+    const identifier = loginIdentifier.value.trim();
+    const password = loginPassword.value;
+    if (!identifier || !password) return;
+
+    loginSubmitBtn.disabled = true;
+    loginSubmitBtn.innerHTML = '<span>Signing in...</span>';
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier, password })
+      });
+      const data = await res.json();
+
+      if (res.ok && data.authenticated && data.user) {
+        await enterAuthenticatedApp(data.user);
+        showToast(`Welcome back, ${data.user.fullName || data.user.username}!`);
+      } else if (res.status === 404 || data.error === 'USER_NOT_FOUND') {
+        state.pendingRegister = { identifier, password };
+        confirmIdentifierLabel.textContent = identifier;
+        showAuthView('confirm');
+      } else {
+        showAuthAlert(data.message || 'Sign in failed.');
+      }
+    } catch (err) {
+      console.error('Login error', err);
+      showAuthAlert('Could not reach the server. Please check if PulseSched is running.');
+    } finally {
+      loginSubmitBtn.disabled = false;
+      loginSubmitBtn.innerHTML = '<span>Sign In</span><span>→</span>';
+    }
+  }
+
+  async function handleRegister(e) {
+    e.preventDefault();
+    clearAuthAlert();
+    const username = regUsername.value.trim();
+    const fullName = regFullname.value.trim();
+    const email = regEmail.value.trim();
+    const password = regPassword.value;
+
+    registerSubmitBtn.disabled = true;
+    registerSubmitBtn.innerHTML = '<span>Creating profile...</span>';
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, fullName, email, password })
+      });
+      const data = await res.json();
+
+      if (res.ok && data.authenticated && data.user) {
+        await enterAuthenticatedApp(data.user);
+        showToast(`Profile created for ${data.user.fullName || data.user.username}!`);
+      } else {
+        showAuthAlert(data.message || 'Could not create profile.');
+      }
+    } catch (err) {
+      console.error('Registration error', err);
+      showAuthAlert('Failed to create profile.');
+    } finally {
+      registerSubmitBtn.disabled = false;
+      registerSubmitBtn.innerHTML = '<span>Create Profile &amp; Enter</span><span>→</span>';
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    } catch (err) {
+      console.warn('Logout request error', err);
+    }
+    exitToLogin();
+  }
+
   async function loadAll() {
     await Promise.all([
       checkAiStatus(),
@@ -266,10 +495,18 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
         dot.className = 'status-dot';
         aiModelLabel.textContent = `Ollama: ${data.activeModel}`;
         aiStatusBadge.title = `Connected to local open-source LLM (${data.activeModel}) — click to configure`;
+        if (authAiDot && authAiLabel) {
+          authAiDot.style.backgroundColor = '#7bc795';
+          authAiLabel.textContent = `OLLAMA • ${String(data.activeModel).toUpperCase()}`;
+        }
       } else {
         dot.className = 'status-dot offline';
         aiModelLabel.textContent = 'Java Heuristics Engine';
         aiStatusBadge.title = 'Pure Java Circadian Engine active — click to configure Ollama';
+        if (authAiDot && authAiLabel) {
+          authAiDot.style.backgroundColor = '#c4c4c4';
+          authAiLabel.textContent = 'JAVA HEURISTICS ENGINE';
+        }
       }
     } catch (err) {
       console.warn('AI Status check error', err);
@@ -278,7 +515,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
   async function loadProfile() {
     try {
-      const res = await fetch('/api/routine/profile');
+      const res = await apiFetch('/api/routine/profile');
       state.profile = await res.json();
       renderCircadianChart();
       renderMultipliers();
@@ -299,7 +536,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
   async function loadAnchors() {
     try {
-      const res = await fetch('/api/routine/anchors');
+      const res = await apiFetch('/api/routine/anchors');
       state.anchors = await res.json();
       renderAnchors();
     } catch (err) {
@@ -310,7 +547,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
   async function loadTasks() {
     try {
       timelineDateTitle.textContent = `Schedule for ${formatDisplayDate(state.selectedDate)}`;
-      const res = await fetch(`/api/tasks/day?date=${state.selectedDate}`);
+      const res = await apiFetch(`/api/tasks/day?date=${state.selectedDate}`);
       state.tasks = await res.json();
       renderTimeline();
     } catch (err) {
@@ -320,7 +557,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
   async function loadHabitDrift() {
     try {
-      const res = await fetch('/api/routine/drift');
+      const res = await apiFetch('/api/routine/drift');
       state.habitDrift = await res.json();
       renderHabitDrift();
     } catch (err) {
@@ -697,7 +934,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
         ? state.profile.defaultBufferMinutes
         : 15;
 
-      const res = await fetch('/api/tasks/schedule', {
+      const res = await apiFetch('/api/tasks/schedule', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -738,7 +975,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     if (!title) return;
 
     try {
-      const res = await fetch('/api/tasks', {
+      const res = await apiFetch('/api/tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -763,7 +1000,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
   async function handleDeleteTask(taskId) {
     try {
-      const res = await fetch(`/api/tasks/${taskId}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/tasks/${taskId}`, { method: 'DELETE' });
       if (res.ok) {
         state.tasks = state.tasks.filter(t => t.id !== taskId);
         renderTimeline();
@@ -790,7 +1027,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     }
 
     try {
-      const res = await fetch('/api/routine/anchors', {
+      const res = await apiFetch('/api/routine/anchors', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, startTime, endTime, category, flexible })
@@ -810,7 +1047,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
   async function handleDeleteAnchor(anchorId) {
     try {
-      const res = await fetch(`/api/routine/anchors/${anchorId}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/routine/anchors/${anchorId}`, { method: 'DELETE' });
       if (res.ok) {
         state.anchors = state.anchors.filter(a => a.id !== anchorId);
         renderAnchors();
@@ -853,7 +1090,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     const notes = modalNotes.value.trim();
 
     try {
-      const res = await fetch('/api/tasks/feedback', {
+      const res = await apiFetch('/api/tasks/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -898,7 +1135,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     e.preventDefault();
     try {
       await Promise.all([
-        fetch('/api/routine/profile', {
+        apiFetch('/api/routine/profile', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -908,7 +1145,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
             defaultBufferMinutes: parseInt(settingBufferMins.value, 10)
           })
         }),
-        fetch('/api/ai/config', {
+        apiFetch('/api/ai/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -939,7 +1176,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     submitRoutineUploadBtn.innerHTML = '<span>⏳</span> Analyzing routine...';
 
     try {
-      const res = await fetch('/api/routine/upload', {
+      const res = await apiFetch('/api/routine/upload', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
