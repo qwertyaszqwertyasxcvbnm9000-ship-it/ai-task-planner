@@ -10,9 +10,7 @@ import com.taskplanner.model.Task;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
@@ -30,10 +28,6 @@ class SqliteStorageServiceTest {
     @Test
     void testTasksSchedulesAnchorsAndProfilePersistInSqliteAcrossRestarts() throws Exception {
         Path dbFile = tempDir.resolve("taskplanner.db");
-        Path templateDb = Paths.get("taskplanner.db");
-        if (Files.exists(templateDb)) {
-            Files.copy(templateDb, dbFile);
-        }
 
         ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
         BehavioralEngine behavioralEngine = new BehavioralEngine();
@@ -47,7 +41,7 @@ class SqliteStorageServiceTest {
         RoutineAnchor customAnchor = new RoutineAnchor("Piano Practice", LocalTime.of(16, 0), LocalTime.of(16, 45), Enums.TaskCategory.CREATIVE, true);
         profile1.saveAnchor(customAnchor);
 
-        LocalDate targetDate = LocalDate.of(2026, 12, 12);
+        LocalDate targetDate = LocalDate.now().plusDays(1);
         Task customTask = new Task("Write SQLite Integration", 40, Enums.TaskCategory.DEEP_WORK, Enums.Priority.HIGH);
         customTask.setScheduledDate(targetDate);
         Task saved = tasks1.saveTask(customTask);
@@ -65,17 +59,18 @@ class SqliteStorageServiceTest {
         double learnedMultiplier = profile1.getProfile().getCategoryDurationMultipliers().get(Enums.TaskCategory.DEEP_WORK);
 
         // Verify relational SQLite tables directly via JDBC
+        String targetDateStr = targetDate.toString();
         try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dbFile);
              Statement st = c.createStatement()) {
             try (ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM Task WHERE title = 'Write SQLite Integration'")) {
                 assertTrue(rs.next());
                 assertEquals(1, rs.getInt(1), "Task row should be stored in SQLite Task table");
             }
-            try (ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM Schedule WHERE scheduled_date = '2026-12-12'")) {
+            try (ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM Schedule WHERE scheduled_date = '" + targetDateStr + "'")) {
                 assertTrue(rs.next());
                 assertEquals(1, rs.getInt(1), "Schedule row should be stored in SQLite Schedule table");
             }
-            try (ResultSet rs = st.executeQuery("SELECT tasks_completed, focus_minutes FROM Productivity WHERE record_date = '2026-12-12'")) {
+            try (ResultSet rs = st.executeQuery("SELECT tasks_completed, focus_minutes FROM Productivity WHERE record_date = '" + targetDateStr + "'")) {
                 assertTrue(rs.next(), "Productivity row should be populated for target date");
                 assertEquals(1, rs.getInt("tasks_completed"));
                 assertEquals(60, rs.getInt("focus_minutes"));

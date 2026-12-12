@@ -273,8 +273,12 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
     feedbackOptionBtns.forEach(btn => {
       btn.addEventListener('click', () => {
-        feedbackOptionBtns.forEach(b => b.classList.remove('active'));
+        feedbackOptionBtns.forEach(b => {
+          b.classList.remove('active');
+          b.setAttribute('aria-pressed', 'false');
+        });
         btn.classList.add('active');
+        btn.setAttribute('aria-pressed', 'true');
         state.selectedFeedbackRating = btn.getAttribute('data-rating');
       });
     });
@@ -302,7 +306,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       else if (nameLower.endsWith('.ics')) state.uploadedFormatHint = 'ICS';
       else state.uploadedFormatHint = 'AUTO';
 
-      dropzoneLabel.innerHTML = `Loaded <strong class="text-sun">${escapeHtml(file.name)}</strong> — ready to analyze`;
+      dropzoneLabel.innerHTML = `Loaded <strong class="text-[#222222] underline">${escapeHtml(file.name)}</strong> — ready to analyze`;
       showToast(`Loaded ${file.name}. Click "Analyze & Learn Routine" to apply.`);
     };
     reader.readAsText(file);
@@ -496,7 +500,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
         aiModelLabel.textContent = `Ollama: ${data.activeModel}`;
         aiStatusBadge.title = `Connected to local open-source LLM (${data.activeModel}) — click to configure`;
         if (authAiDot && authAiLabel) {
-          authAiDot.style.backgroundColor = '#7bc795';
+          authAiDot.style.backgroundColor = '#2b9358';
           authAiLabel.textContent = `OLLAMA • ${String(data.activeModel).toUpperCase()}`;
         }
       } else {
@@ -504,7 +508,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
         aiModelLabel.textContent = 'Java Heuristics Engine';
         aiStatusBadge.title = 'Pure Java Circadian Engine active — click to configure Ollama';
         if (authAiDot && authAiLabel) {
-          authAiDot.style.backgroundColor = '#c4c4c4';
+          authAiDot.style.backgroundColor = '#8a8a8a';
           authAiLabel.textContent = 'JAVA HEURISTICS ENGINE';
         }
       }
@@ -568,7 +572,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
   function renderAnchors() {
     anchorsList.innerHTML = '';
     if (!state.anchors || state.anchors.length === 0) {
-      anchorsList.innerHTML = '<p class="text-xs text-zinc-500">No routine anchors defined.</p>';
+      anchorsList.innerHTML = '<p class="text-xs text-[#666666]">No routine anchors defined.</p>';
       return;
     }
 
@@ -577,12 +581,12 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       item.className = 'anchor-item';
       item.innerHTML = `
         <div class="min-w-0 flex-1">
-          <strong class="block truncate font-medium text-zinc-100">${escapeHtml(a.name)}</strong>
-          <div class="text-xs text-zinc-500">${escapeHtml(a.category || 'ROUTINE')} • ${a.flexible ? 'Flexible' : 'Fixed'}</div>
+          <strong class="block truncate font-medium text-[#222222]">${escapeHtml(a.name)}</strong>
+          <div class="text-xs text-[#666666]">${escapeHtml(a.category || 'ROUTINE')} • ${a.flexible ? 'Flexible' : 'Fixed'}</div>
         </div>
         <div class="flex shrink-0 items-center gap-2">
           <span class="anchor-time">${escapeHtml(a.startTime)} - ${escapeHtml(a.endTime)}</span>
-          <button type="button" class="delete-anchor-btn rounded-lg px-1.5 py-0.5 text-xs text-zinc-500 transition hover:bg-white/5 hover:text-rose-400" data-id="${escapeHtml(a.id)}" title="Remove anchor" aria-label="Remove anchor">✕</button>
+          <button type="button" class="delete-anchor-btn rounded px-1.5 py-0.5 text-xs text-[#777777] transition hover:bg-[#ededed] hover:text-[#fa5d29]" data-id="${escapeHtml(a.id)}" title="Remove anchor" aria-label="Remove anchor">✕</button>
         </div>
       `;
 
@@ -608,8 +612,8 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     unscheduledQueue.classList.remove('hidden');
     unscheduledQueue.innerHTML = `
       <div class="mb-2 flex items-center justify-between">
-        <span class="text-xs font-semibold uppercase tracking-wider text-sun">Unscheduled / Pending Queue (${unscheduledTasks.length})</span>
-        <span class="text-xs text-zinc-500">Click "Smart Schedule Day" to place on timeline</span>
+        <span class="text-xs font-semibold uppercase tracking-wider text-[#c93e12]">Unscheduled / Pending Queue (${unscheduledTasks.length})</span>
+        <span class="text-xs text-[#666666]">Click "Smart Schedule Day" to place on timeline</span>
       </div>
       <div class="flex flex-col gap-1.5" id="unscheduled-queue-items"></div>
     `;
@@ -617,21 +621,21 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     const listEl = unscheduledQueue.querySelector('#unscheduled-queue-items');
     unscheduledTasks.forEach(t => {
       const row = document.createElement('div');
-      row.className = 'flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs backdrop-blur-md';
+      row.className = 'flex items-center justify-between gap-2 rounded-lg border border-black/10 bg-white px-3 py-2 text-xs';
       const isRescheduled = t.status === 'RESCHEDULED';
       row.innerHTML = `
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2">
-            <span class="truncate font-medium text-zinc-100">${escapeHtml(t.title)}</span>
+            <span class="truncate font-medium text-[#222222]">${escapeHtml(t.title)}</span>
             <span class="badge ${getCategoryBadgeClass(t.category)}">${escapeHtml(t.category || 'DEEP_WORK')}</span>
-            ${isRescheduled ? '<span class="badge bg-rose-500/15 text-rose-300">Overflow</span>' : ''}
+            ${isRescheduled ? '<span class="badge bg-[#ffc5b1] text-[#6d2007]">Overflow</span>' : ''}
           </div>
-          <div class="mt-0.5 text-[11px] text-zinc-500">
+          <div class="mt-0.5 text-[11px] text-[#666666]">
             ${t.estimatedMinutes}m • Priority: ${escapeHtml(t.priority || 'MEDIUM')} • Load: ${escapeHtml(t.energyDemand || 'MEDIUM')}
-            ${t.reasoning ? ` • <span class="text-sun">${escapeHtml(t.reasoning)}</span>` : ''}
+            ${t.reasoning ? ` • <span class="font-medium text-[#c93e12]">${escapeHtml(t.reasoning)}</span>` : ''}
           </div>
         </div>
-        <button type="button" class="delete-task-btn rounded-lg px-2 py-1 text-zinc-500 transition hover:bg-white/5 hover:text-rose-400" title="Delete task" aria-label="Delete task">✕</button>
+        <button type="button" class="delete-task-btn rounded px-2 py-1 text-[#777777] transition hover:bg-[#ededed] hover:text-[#fa5d29]" title="Delete task" aria-label="Delete task">✕</button>
       `;
       row.querySelector('.delete-task-btn').addEventListener('click', () => handleDeleteTask(t.id));
       listEl.appendChild(row);
@@ -685,10 +689,10 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       const startLabel = `${String(emptyRunStart).padStart(2, '0')}:00`;
       const endLabel = `${String(emptyRunEnd + 1).padStart(2, '0')}:00`;
       const gapBar = document.createElement('div');
-      gapBar.className = 'flex items-center justify-between border-t border-white/[0.07] py-2 text-xs text-zinc-400';
+      gapBar.className = 'flex items-center justify-between border-t border-black/10 py-2 text-xs text-[#666666]';
       gapBar.innerHTML = `
-        <span class="w-14 shrink-0">${startLabel}</span>
-        <span class="flex-1 rounded-xl border border-dashed border-white/15 bg-white/[0.03] px-3 py-1.5 text-zinc-400 backdrop-blur-sm">
+        <span class="w-14 shrink-0 font-medium text-[#555555]">${startLabel}</span>
+        <span class="flex-1 rounded-lg border border-dashed border-black/15 bg-[#f8f8f8] px-3 py-1.5 text-[#555555]">
           ${startLabel} – ${endLabel} • ${hoursCount}h free window
         </span>
       `;
@@ -726,8 +730,8 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
         const nowLine = document.createElement('div');
         nowLine.className = 'flex items-center gap-2 py-0.5';
         nowLine.innerHTML = `
-          <span class="rounded-full bg-sun px-2 py-0.5 text-[10px] font-semibold text-ink">NOW ${currentMinuteStr}</span>
-          <div class="h-px flex-1 bg-sun/60"></div>
+          <span class="rounded-full bg-[#fa5d29] px-2 py-0.5 text-[10px] font-semibold text-white">NOW ${currentMinuteStr}</span>
+          <div class="h-px flex-1 bg-[#fa5d29]/60"></div>
         `;
         content.appendChild(nowLine);
       }
@@ -737,8 +741,8 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
         aBlock.className = 'task-block anchor';
         aBlock.innerHTML = `
           <div class="task-top">
-            <span class="task-title text-lagoon">⚓ ${escapeHtml(a.name)}</span>
-            <span class="badge bg-lagoon/15 text-lagoon">${a.flexible ? 'Flexible Routine' : 'Fixed Routine'}</span>
+            <span class="task-title text-[#14436a]">⚓ ${escapeHtml(a.name)}</span>
+            <span class="badge bg-[#b4d7f8] text-[#14436a]">${a.flexible ? 'Flexible Routine' : 'Fixed Routine'}</span>
           </div>
           <div class="task-meta">
             <span>${escapeHtml(a.startTime)} - ${escapeHtml(a.endTime)}</span>
@@ -755,7 +759,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
         const catClass = getCategoryBadgeClass(t.category);
         const energyBadge = getEnergyBadgeHtml(t.energyDemand);
-        const priorityColor = t.priority === 'HIGH' ? 'text-rose-300' : (t.priority === 'LOW' ? 'text-zinc-500' : 'text-zinc-400');
+        const priorityColor = t.priority === 'HIGH' ? 'text-[#c93e12]' : (t.priority === 'LOW' ? 'text-[#777777]' : 'text-[#444444]');
 
         tBlock.innerHTML = `
           <div class="task-top">
@@ -766,7 +770,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
             <div class="task-badges shrink-0">
               <span class="badge ${catClass}">${escapeHtml(t.category || 'DEEP_WORK')}</span>
               ${energyBadge}
-              <button type="button" class="delete-task-btn rounded-lg px-1.5 py-0.5 text-xs text-zinc-500 transition hover:bg-white/5 hover:text-rose-400" title="Delete task" aria-label="Delete task">✕</button>
+              <button type="button" class="delete-task-btn rounded px-1.5 py-0.5 text-xs text-[#777777] transition hover:bg-[#ededed] hover:text-[#fa5d29]" title="Delete task" aria-label="Delete task">✕</button>
             </div>
           </div>
           <div class="task-meta">
@@ -797,12 +801,12 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
   function getEnergyBadgeHtml(demand) {
     if (demand === 'HIGH') {
-      return '<span class="badge bg-rose-400/15 text-rose-300">High energy</span>';
+      return '<span class="badge bg-[#ffc5b1] text-[#6d2007]">High energy</span>';
     }
     if (demand === 'LOW') {
-      return '<span class="badge bg-emerald-400/15 text-emerald-300">Low energy</span>';
+      return '<span class="badge bg-[#aaeec4] text-[#0f4a27]">Low energy</span>';
     }
-    return '<span class="badge bg-zinc-800 text-zinc-300">Balanced</span>';
+    return '<span class="badge bg-[#ededed] text-[#444444]">Balanced</span>';
   }
 
   function isTimeInHour(timeStr, hour) {
@@ -867,19 +871,19 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       const val = multipliers[cat];
       const diff = Math.round((val - 1.0) * 100);
       let diffLabel = 'On track (1.0x)';
-      let diffClass = 'text-zinc-400';
+      let diffClass = 'text-[#555555]';
       if (diff > 5) {
         diffLabel = `+${diff}% buffer (${val}x)`;
-        diffClass = 'text-sun';
+        diffClass = 'text-[#c93e12]';
       } else if (diff < -5) {
         diffLabel = `${diff}% faster (${val}x)`;
-        diffClass = 'text-emerald-300';
+        diffClass = 'text-[#0f6b38]';
       }
 
       const item = document.createElement('div');
-      item.className = 'flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs backdrop-blur-md';
+      item.className = 'flex items-center justify-between rounded-lg border border-black/10 bg-[#f8f8f8] px-3 py-2 text-xs';
       item.innerHTML = `
-        <span class="font-medium text-zinc-200">${escapeHtml(cat)}</span>
+        <span class="font-medium text-[#222222]">${escapeHtml(cat)}</span>
         <span class="font-semibold ${diffClass}">${diffLabel}</span>
       `;
       multipliersList.appendChild(item);
@@ -919,7 +923,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       habitInsightsContainer.innerHTML = `
         <div class="insight-item md:col-span-2">
           <span>✨</span>
-          <span class="text-zinc-400">Complete scheduled tasks and submit timing feedback to unlock personalized circadian and habit drift insights.</span>
+          <span class="text-[#555555]">Complete scheduled tasks and submit timing feedback to unlock personalized circadian and habit drift insights.</span>
         </div>
       `;
     }
@@ -1068,7 +1072,9 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     modalActualMinutes.value = task.estimatedMinutes || 45;
     modalNotes.value = '';
     feedbackOptionBtns.forEach(btn => {
-      btn.classList.toggle('active', btn.getAttribute('data-rating') === 'JUST_RIGHT');
+      const isSelected = btn.getAttribute('data-rating') === 'JUST_RIGHT';
+      btn.classList.toggle('active', isSelected);
+      btn.setAttribute('aria-pressed', String(isSelected));
     });
 
     feedbackModal.classList.add('active');
@@ -1214,7 +1220,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
   function showToast(msg) {
     const toast = document.createElement('div');
-    toast.className = 'fixed bottom-8 right-8 z-[9999] rounded-2xl border border-amber-200/35 bg-sun/90 px-5 py-3 text-sm font-semibold text-ink shadow-2xl backdrop-blur-xl';
+    toast.className = 'fixed bottom-8 right-8 z-[9999] rounded-lg border border-black/15 bg-[#222222] px-5 py-3 text-sm font-medium text-white shadow-xl';
     toast.textContent = msg;
     document.body.appendChild(toast);
     setTimeout(() => {
