@@ -426,18 +426,135 @@ public class OpenSourceAiService {
     }
 
     private void extractRoutineHeuristically(String content, RoutineExtractionResult result) {
-        result.setDetectedWakeTime(LocalTime.of(7, 0));
-        result.setDetectedSleepTime(LocalTime.of(23, 0));
-        result.setSuggestedPeakHours(List.of(9, 10, 11, 16));
-        result.setSummary("Behavioral heuristic parsing analyzed the provided routine schedule.");
-
+        LocalTime wakeTime = LocalTime.of(7, 0);
+        LocalTime sleepTime = LocalTime.of(23, 0);
+        Set<Integer> dipHours = new HashSet<>();
         List<RoutineAnchor> anchors = new ArrayList<>();
-        anchors.add(new RoutineAnchor("Morning Routine & Breakfast", LocalTime.of(7, 0), LocalTime.of(8, 0), Enums.TaskCategory.HEALTH_FITNESS, false));
-        anchors.add(new RoutineAnchor("Lunch Break", LocalTime.of(12, 30), LocalTime.of(13, 30), Enums.TaskCategory.REST_LEISURE, false));
-        anchors.add(new RoutineAnchor("Evening Wind-down / Dinner", LocalTime.of(19, 30), LocalTime.of(20, 30), Enums.TaskCategory.REST_LEISURE, true));
+        List<String> observations = new ArrayList<>();
 
+        java.util.regex.Pattern timeExpr = java.util.regex.Pattern.compile(
+                "\\b(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?\\b",
+                java.util.regex.Pattern.CASE_INSENSITIVE
+        );
+
+        String[] lines = (content == null ? "" : content).split("\\r?\\n|[.;](?=\\s|$)");
+        for (String rawLine : lines) {
+            String line = rawLine.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            String lower = line.toLowerCase(Locale.ROOT);
+
+            List<LocalTime> times = new ArrayList<>();
+            java.util.regex.Matcher m = timeExpr.matcher(line);
+            while (m.find()) {
+                boolean hasColon = m.group(2) != null;
+                boolean hasMeridiem = m.group(3) != null;
+                if (!hasColon && !hasMeridiem) continue;
+                int hour = Integer.parseInt(m.group(1));
+                int min = hasColon ? Integer.parseInt(m.group(2)) : 0;
+                String mer = hasMeridiem ? m.group(3).toLowerCase(Locale.ROOT) : "";
+                if ("pm".equals(mer) && hour < 12) hour += 12;
+                if ("am".equals(mer) && hour == 12) hour = 0;
+                if (hour >= 0 && hour <= 23 && min >= 0 && min <= 59) {
+                    times.add(LocalTime.of(hour, min));
+                }
+            }
+
+            if (times.isEmpty()) continue;
+
+            if (lower.matches(".*\\b(wake\\s*up|wake|get\\s*up)\\b.*")) {
+                wakeTime = times.get(0);
+                observations.add("Detected wake time around " + wakeTime + ".");
+                continue;
+            }
+            if (lower.matches(".*\\b(sleep|bedtime|bed|go\\s*to\\s*bed)\\b.*") && !lower.contains("dinner")) {
+                sleepTime = times.get(times.size() - 1);
+                observations.add("Detected bedtime around " + sleepTime + ".");
+                continue;
+            }
+            if (lower.matches(".*\\b(dip|slump|tired|low\\s*energy|fatigue)\\b.*")) {
+                LocalTime startDip = times.get(0);
+                LocalTime endDip = times.size() > 1 ? times.get(1) : startDip.plusHours(1);
+                for (int h = startDip.getHour(); h <= endDip.getHour(); h++) {
+                    dipHours.add(h);
+                }
+                observations.add("Detected energy dip between " + startDip + " and " + endDip + ".");
+                continue;
+            }
+
+            LocalTime start = times.get(0);
+            LocalTime end = times.size() > 1 && times.get(1).isAfter(start)
+                    ? times.get(1)
+                    : start.plusMinutes(45);
+            boolean flexible = !lower.contains("fixed") && (lower.contains("flexible") || lower.contains("around") || lower.contains("usually"));
+
+            Enums.TaskCategory category = inferRoutineCategory(lower);
+            String anchorName = inferRoutineAnchorName(line, lower);
+            anchors.add(new RoutineAnchor(anchorName, start, end, category, flexible));
+        }
+
+        if (anchors.isEmpty()) {
+            anchors.add(new RoutineAnchor("Morning Routine & Breakfast", LocalTime.of(7, 0), LocalTime.of(8, 0), Enums.TaskCategory.HEALTH_FITNESS, false));
+            anchors.add(new RoutineAnchor("Lunch Break", LocalTime.of(12, 30), LocalTime.of(13, 30), Enums.TaskCategory.REST_LEISURE, false));
+            anchors.add(new RoutineAnchor("Evening Wind-down / Dinner", LocalTime.of(19, 30), LocalTime.of(20, 30), Enums.TaskCategory.REST_LEISURE, true));
+            observations.add("No explicit timestamps found; seeded balanced default routine anchors.");
+        } else {
+            observations.add(String.format("Parsed %d routine anchor(s) directly from your notes.", anchors.size()));
+        }
+
+        List<Integer> peakHours = new ArrayList<>();
+        int startPeak = Math.max(8, wakeTime.getHour() + 2);
+        for (int h = startPeak; h <= Math.min(20, sleepTime.getHour() - 2); h++) {
+            if (peakHours.size() < 4 && !dipHours.contains(h) && isHourFreeFromAnchors(h, anchors)) {
+                peakHours.add(h);
+            }
+        }
+        if (peakHours.isEmpty()) {
+            peakHours = List.of(9, 10, 11, 16);
+        }
+
+        result.setDetectedWakeTime(wakeTime);
+        result.setDetectedSleepTime(sleepTime);
+        result.setSuggestedPeakHours(peakHours);
         result.setExtractedAnchors(anchors);
-        result.getExtractedObservations().add("Detected consistent morning start around 07:00 AM.");
-        result.getExtractedObservations().add("Lunch anchor reserved at 12:30 PM with zero task conflicts.");
+        result.setExtractedObservations(observations);
+        result.setSummary(String.format("Java heuristic NLP extracted %d routine anchors (%s–%s window).",
+                anchors.size(), wakeTime, sleepTime));
+    }
+
+    private boolean isHourFreeFromAnchors(int hour, List<RoutineAnchor> anchors) {
+        LocalTime slotStart = LocalTime.of(hour, 0);
+        LocalTime slotEnd = slotStart.plusMinutes(45);
+        for (RoutineAnchor a : anchors) {
+            if (!a.isFlexible() && a.getStartTime().isBefore(slotEnd) && a.getEndTime().isAfter(slotStart)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private Enums.TaskCategory inferRoutineCategory(String lower) {
+        if (lower.matches(".*\\b(gym|run|walk|yoga|workout|exercise|fitness)\\b.*")) return Enums.TaskCategory.HEALTH_FITNESS;
+        if (lower.matches(".*\\b(standup|meeting|sync|call|office|work|email)\\b.*")) return Enums.TaskCategory.ADMINISTRATIVE;
+        if (lower.matches(".*\\b(study|read|learn|class|lecture)\\b.*")) return Enums.TaskCategory.LEARNING;
+        return Enums.TaskCategory.REST_LEISURE;
+    }
+
+    private String inferRoutineAnchorName(String rawLine, String lower) {
+        if (lower.contains("breakfast")) return "Breakfast";
+        if (lower.contains("lunch")) return "Lunch Break";
+        if (lower.contains("dinner")) return "Dinner & Evening";
+        if (lower.contains("standup")) return "Daily Standup";
+        if (lower.contains("gym") || lower.contains("workout") || lower.contains("run")) return "Workout / Exercise";
+        if (lower.contains("coffee")) return "Morning Coffee & Routine";
+        String stripped = rawLine
+                .replaceAll("(?i)\\b(?:from|between|around|at|is|fixed|every\\s*day|my|i|usually|the|and|to)\\b", " ")
+                .replaceAll("\\b\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?\\b", " ")
+                .replaceAll("\\s{2,}", " ")
+                .replaceAll("^[\\s,:-]+|[\\s,:-]+$", "")
+                .trim();
+        if (stripped.length() >= 3) {
+            return Character.toUpperCase(stripped.charAt(0)) + stripped.substring(1);
+        }
+        return "Routine Block";
     }
 }

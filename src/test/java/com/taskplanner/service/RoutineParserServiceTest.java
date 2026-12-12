@@ -16,6 +16,7 @@ class RoutineParserServiceTest {
         ObjectMapper mapper = new ObjectMapper();
         BehavioralEngine engine = new BehavioralEngine();
         OpenSourceAiService aiService = new OpenSourceAiService(mapper, engine);
+        aiService.setOllamaUrl("http://127.0.0.1:19999");
         parserService = new RoutineParserService(mapper, aiService);
     }
 
@@ -50,5 +51,24 @@ class RoutineParserServiceTest {
         assertEquals("Engineering Standup", result.getExtractedAnchors().get(0).getName());
         assertEquals(9, result.getExtractedAnchors().get(0).getStartTime().getHour());
         assertEquals(30, result.getExtractedAnchors().get(0).getStartTime().getMinute());
+    }
+
+    @Test
+    void testParseNaturalLanguageRoutineTextOffline() {
+        String text = """
+                I usually wake up around 6:45 AM.
+                Gym run is from 7:15 AM to 8:15 AM.
+                Team standup is fixed at 10:00 AM every day.
+                Afternoon energy dips between 2pm and 3:30pm.
+                Bedtime by 11:15 PM.
+                """;
+        RoutineExtractionResult result = parserService.parseRoutine("TEXT", text);
+        assertEquals(6, result.getDetectedWakeTime().getHour());
+        assertEquals(45, result.getDetectedWakeTime().getMinute());
+        assertEquals(23, result.getDetectedSleepTime().getHour());
+        assertEquals(15, result.getDetectedSleepTime().getMinute());
+        assertTrue(result.getExtractedAnchors().size() >= 2);
+        assertFalse(result.getSuggestedPeakHours().contains(14));
+        assertFalse(result.getSuggestedPeakHours().contains(15));
     }
 }

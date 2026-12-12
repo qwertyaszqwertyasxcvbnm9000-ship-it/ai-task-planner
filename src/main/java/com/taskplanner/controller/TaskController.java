@@ -12,10 +12,10 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/tasks")
-@CrossOrigin(origins = "*")
 public class TaskController {
 
     private final TaskService taskService;
@@ -41,6 +41,12 @@ public class TaskController {
         return ResponseEntity.ok(taskService.saveTask(task));
     }
 
+    @PutMapping("/{id}")
+    public ResponseEntity<Task> updateTask(@PathVariable String id, @RequestBody Task updates) {
+        Task updated = taskService.updateTask(id, updates);
+        return updated != null ? ResponseEntity.ok(updated) : ResponseEntity.notFound().build();
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteTask(@PathVariable String id) {
         boolean deleted = taskService.deleteTask(id);
@@ -62,5 +68,21 @@ public class TaskController {
     @GetMapping("/drift")
     public ResponseEntity<HabitDriftReport> getHabitDrift() {
         return ResponseEntity.ok(taskService.getHabitDriftReport());
+    }
+
+    @PostMapping("/rollover")
+    public ResponseEntity<Map<String, Object>> rolloverOverflow(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        return ResponseEntity.ok(taskService.moveOverflowToTomorrow(date));
+    }
+
+    @PostMapping("/pomodoro")
+    public ResponseEntity<Map<String, Object>> logPomodoroSession(@RequestBody Map<String, Object> body) {
+        LocalDate date = body != null && body.get("date") != null
+                ? LocalDate.parse(String.valueOf(body.get("date")))
+                : LocalDate.now();
+        String taskId = body != null && body.get("taskId") != null ? String.valueOf(body.get("taskId")) : null;
+        int minutes = body != null && body.get("minutes") instanceof Number n ? n.intValue() : 25;
+        return ResponseEntity.ok(taskService.recordPomodoroSession(date, taskId, minutes));
     }
 }

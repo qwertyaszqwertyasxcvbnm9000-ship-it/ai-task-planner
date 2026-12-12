@@ -92,9 +92,27 @@ class SqliteStorageServiceTest {
         assertEquals(60, reloadedTask.getActualMinutes());
         assertNotNull(reloadedTask.getScheduledStartTime(), "Scheduled start time should persist in Schedule table");
 
+        // Verify subtasks & Pomodoro persistence across restarts
+        Task subTaskParent = new Task("Subtask Parent", 30, Enums.TaskCategory.CREATIVE, Enums.Priority.HIGH);
+        subTaskParent.setScheduledDate(targetDate);
+        subTaskParent.getSubtasks().add(new Task.SubTask("Draft outline", true));
+        tasks2.saveTask(subTaskParent);
+
+        tasks2.recordPomodoroSession(targetDate, subTaskParent.getId(), 25);
+
+        SqliteStorageService storage3 = new SqliteStorageService(mapper, dbFile.toString());
+        Task reloadedParent = storage3.loadAllTasks().stream()
+                .filter(t -> subTaskParent.getId().equals(t.getId()))
+                .findFirst()
+                .orElse(null);
+        assertNotNull(reloadedParent);
+        assertEquals(1, reloadedParent.getSubtasks().size());
+        assertEquals("Draft outline", reloadedParent.getSubtasks().get(0).getTitle());
+        assertTrue(reloadedParent.getSubtasks().get(0).isDone());
+
         // Verify deleting task removes it from SQLite too
         assertTrue(tasks2.deleteTask(saved.getId()));
-        SqliteStorageService storage3 = new SqliteStorageService(mapper, dbFile.toString());
+        assertTrue(tasks2.deleteTask(subTaskParent.getId()));
         assertNull(storage3.loadAllTasks().stream().filter(t -> saved.getId().equals(t.getId())).findFirst().orElse(null));
     }
 }

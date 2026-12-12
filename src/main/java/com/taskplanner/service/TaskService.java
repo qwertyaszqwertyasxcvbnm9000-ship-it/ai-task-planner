@@ -53,7 +53,7 @@ public class TaskService {
         }
     }
 
-    private int activeUserId() {
+    public int activeUserId() {
         Integer uid = CurrentUserContext.getUserId();
         return uid != null ? uid : storageService.getDefaultUserId();
     }
@@ -165,6 +165,62 @@ public class TaskService {
         return task;
     }
 
+    public Task updateTask(String id, Task updates) {
+        int userId = activeUserId();
+        Map<String, Task> userTasks = getTasksMapForUser(userId);
+        Task existing = userTasks.get(id);
+        if (existing == null) {
+            return null;
+        }
+        LocalDate oldDate = existing.getScheduledDate();
+        if (updates.getTitle() != null && !updates.getTitle().isBlank()) {
+            existing.setTitle(updates.getTitle().trim());
+        }
+        if (updates.getDescription() != null) {
+            existing.setDescription(updates.getDescription());
+        }
+        if (updates.getEstimatedMinutes() > 0) {
+            existing.setEstimatedMinutes(updates.getEstimatedMinutes());
+        }
+        if (updates.getCategory() != null) {
+            existing.setCategory(updates.getCategory());
+        }
+        if (updates.getPriority() != null) {
+            existing.setPriority(updates.getPriority());
+        }
+        if (updates.getEnergyDemand() != null) {
+            existing.setEnergyDemand(updates.getEnergyDemand());
+        }
+        if (updates.getScheduledDate() != null) {
+            existing.setScheduledDate(updates.getScheduledDate());
+        }
+        if (updates.getScheduledStartTime() != null) {
+            existing.setScheduledStartTime(updates.getScheduledStartTime());
+            if (updates.getScheduledEndTime() != null && updates.getScheduledEndTime().isAfter(updates.getScheduledStartTime())) {
+                existing.setScheduledEndTime(updates.getScheduledEndTime());
+            } else {
+                existing.setScheduledEndTime(updates.getScheduledStartTime().plusMinutes(Math.max(5, existing.getEstimatedMinutes())));
+            }
+            if (existing.getStatus() == Enums.TaskStatus.RESCHEDULED) {
+                existing.setStatus(Enums.TaskStatus.PENDING);
+            }
+        } else if (updates.getReasoning() != null && updates.getReasoning().isEmpty()) {
+            existing.setScheduledStartTime(null);
+            existing.setScheduledEndTime(null);
+        }
+        if (updates.getSubtasks() != null) {
+            existing.setSubtasks(updates.getSubtasks());
+        }
+        userTasks.put(existing.getId(), existing);
+        storageService.saveTask(userId, existing);
+        if (oldDate != null && !oldDate.equals(existing.getScheduledDate())) {
+            // Re-save touches new date; delete & re-insert or keep SQLite consistent on oldDate
+            storageService.deleteTask(userId, existing.getId(), oldDate);
+            storageService.saveTask(userId, existing);
+        }
+        return existing;
+    }
+
     public boolean deleteTask(String id) {
         int userId = activeUserId();
         Task removed = getTasksMapForUser(userId).remove(id);
@@ -243,5 +299,109 @@ public class TaskService {
                 profileService.getProfile(userId),
                 new ArrayList<>(getTasksMapForUser(userId).values())
         );
+    }
+
+    public Map<String, Object> moveOverflowToTomorrow(LocalDate sourceDate) {
+        int userId = activeUserId();
+        LocalDate fromDate = sourceDate != null ? sourceDate : LocalDate.now();
+        LocalDate toDate = fromDate.plusDays(1);
+        List<Task> dayTasks = getTasksForDate(fromDate);
+
+        List<Task> candidates = dayTasks.stream()
+                .filter(t -> t.getStatus() == Enums.TaskStatus.RESCHEDULED)
+                .toList();
+        if (candidates.isEmpty()) {
+            candidates = dayTasks.stream()
+                    .filter(t -> t.getStatus() != Enums.TaskStatus.COMPLETED && t.getScheduledStartTime() == null)
+                    .toList();
+        }
+
+        List<String> movedTitles = new ArrayList<>();
+        Map<String, Task> userTasks = getTasksMapForUser(userId);
+        for (Task t : candidates) {
+            t.setScheduledDate(toDate);
+            t.setScheduledStartTime(null);
+            t.setScheduledEndTime(null);
+            t.setStatus(Enums.TaskStatus.PENDING);
+            t.setReasoning("Rolled forward from " + fromDate + ".");
+            userTasks.put(t.getId(), t);
+            storageService.deleteTask(userId, t.getId(), fromDate);
+            storageService.saveTask(userId, t);
+            movedTitles.add(t.getTitle());
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("movedCount", movedTitles.size());
+        result.put("sourceDate", fromDate.toString());
+        result.put("targetDate", toDate.toString());
+        result.put("movedTitles", movedTitles);
+        return result;
+    }
+
+    public Map<String, Object> recordPomodoroSession(LocalDate date, String taskId, int minutes) {
+        int userId = activeUserId();
+        LocalDate target = date != null ? date : LocalDate.now();
+        Map<String, Object> out = new LinkedHashMap<>(storageService.recordPomodoroSession(userId, target, minutes));
+        if (taskId != null && !taskId.isBlank()) {
+            Task t = getTasksMapForUser(userId).get(taskId);
+            if (t != null) {
+                int prev = t.getActualMinutes() != null ? t.getActualMinutes() : 0;
+                t.setActualMinutes(prev + Math.max(1, minutes));
+                storageService.saveTask(userId, t);
+                out.put("linkedTaskTitle", t.getTitle());
+            }
+        }
+        return out;
+    }
+
+    public Map<String, Object> getWeeklyAnalytics(int days) {
+        int userId = activeUserId();
+        List<Map<String, Object>> history = storageService.loadProductivityHistory(userId, days);
+        int totalCompleted = 0;
+        int totalFocusMinutes = 0;
+        int totalPomodoroSessions = 0;
+        Map<String, Integer> categoryCounts = new LinkedHashMap<>();
+
+        for (Map<String, Object> row : history) {
+            totalCompleted += ((Number) row.getOrDefault("tasksCompleted", 0)).intValue();
+            totalFocusMinutes += ((Number) row.getOrDefault("focusMinutes", 0)).intValue();
+            totalPomodoroSessions += ((Number) row.getOrDefault("pomodoroSessions", 0)).intValue();
+        }
+        for (Task t : getTasksMapForUser(userId).values()) {
+            String cat = t.getCategory() != null ? t.getCategory().name() : Enums.TaskCategory.DEEP_WORK.name();
+            categoryCounts.put(cat, categoryCounts.getOrDefault(cat, 0) + 1);
+        }
+
+        Map<String, Object> analytics = new LinkedHashMap<>();
+        analytics.put("days", history);
+        analytics.put("totalCompleted", totalCompleted);
+        analytics.put("totalFocusMinutes", totalFocusMinutes);
+        analytics.put("totalPomodoroSessions", totalPomodoroSessions);
+        analytics.put("categoryCounts", categoryCounts);
+        analytics.put("habitDrift", getHabitDriftReport());
+        return analytics;
+    }
+
+    /**
+     * Captures and restores a date's task list for multi-turn Copilot Undo.
+     */
+    public synchronized void replaceTasksForDates(int userId, Set<LocalDate> dates, List<Task> snapshot) {
+        Map<String, Task> userTasks = getTasksMapForUser(userId);
+        List<Task> existingToDelete = new ArrayList<>();
+        for (Task t : userTasks.values()) {
+            if (dates.contains(t.getScheduledDate())) {
+                existingToDelete.add(t);
+            }
+        }
+        for (Task t : existingToDelete) {
+            userTasks.remove(t.getId());
+            storageService.deleteTask(userId, t.getId(), t.getScheduledDate());
+        }
+        for (Task restored : snapshot) {
+            userTasks.put(restored.getId(), restored);
+        }
+        if (!snapshot.isEmpty()) {
+            storageService.saveTasks(userId, snapshot);
+        }
     }
 }

@@ -3,9 +3,35 @@ package com.taskplanner.model;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 public class Task {
+    public static class SubTask {
+        private String id;
+        private String title;
+        private boolean done;
+
+        public SubTask() {
+            this.id = UUID.randomUUID().toString();
+        }
+
+        public SubTask(String title, boolean done) {
+            this();
+            this.title = title;
+            this.done = done;
+        }
+
+        public String getId() { return id; }
+        public void setId(String id) { this.id = id; }
+
+        public String getTitle() { return title; }
+        public void setTitle(String title) { this.title = title; }
+
+        public boolean isDone() { return done; }
+        public void setDone(boolean done) { this.done = done; }
+    }
     private String id;
     private String title;
     private String description;
@@ -34,6 +60,7 @@ public class Task {
     private Enums.FeedbackRating feedbackRating;
     private String feedbackNotes;
     private String reasoning;
+    private List<SubTask> subtasks = new ArrayList<>();
 
     public Task() {
         this.id = UUID.randomUUID().toString();
@@ -105,4 +132,9 @@ public class Task {
 
     public String getReasoning() { return reasoning; }
     public void setReasoning(String reasoning) { this.reasoning = reasoning; }
+
+    public List<SubTask> getSubtasks() { return subtasks; }
+    public void setSubtasks(List<SubTask> subtasks) {
+        this.subtasks = subtasks != null ? subtasks : new ArrayList<>();
+    }
 }

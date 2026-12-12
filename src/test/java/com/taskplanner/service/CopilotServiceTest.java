@@ -82,5 +82,22 @@ class CopilotServiceTest {
         CopilotResponse clearRes = copilot.processMessage("Clear completed tasks", targetDate);
         assertEquals("CLEAR_DONE", clearRes.getActionTaken());
         assertEquals(0, holder[0].getTasksForDate(targetDate).size());
+
+        // 6. Test follow-up modifier, Undo, and overflow rollover
+        CopilotResponse addFollow = copilot.processMessage("Add write tests 30 min medium priority", targetDate);
+        assertTrue(addFollow.isUndoAvailable());
+        CopilotResponse modFollow = copilot.processMessage("Make it 90 minutes high priority", targetDate);
+        assertEquals("UPDATE_LAST_TASK", modFollow.getActionTaken());
+        assertEquals(90, holder[0].getTaskById(addFollow.getCreatedTask().getId()).getEstimatedMinutes());
+        assertEquals(Enums.Priority.HIGH, holder[0].getTaskById(addFollow.getCreatedTask().getId()).getPriority());
+
+        CopilotResponse undoRes = copilot.processMessage("Undo", targetDate);
+        assertEquals("UNDO", undoRes.getActionTaken());
+        assertEquals(30, holder[0].getTaskById(addFollow.getCreatedTask().getId()).getEstimatedMinutes());
+
+        CopilotResponse rolloverRes = copilot.processMessage("Move overflow to tomorrow", targetDate);
+        assertEquals("ROLLOVER_OVERFLOW", rolloverRes.getActionTaken());
+        assertEquals(0, holder[0].getTasksForDate(targetDate).size());
+        assertEquals(1, holder[0].getTasksForDate(targetDate.plusDays(1)).size());
     }
 }

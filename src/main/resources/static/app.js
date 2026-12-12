@@ -15,6 +15,11 @@ document.addEventListener('DOMContentLoaded', () => {
     compactEmptyHours: false,
     hideCompletedTasks: false,
     uploadedFormatHint: 'AUTO',
+    activeView: 'planner',
+    analytics: null,
+    editingTaskId: null,
+    editingSubtasks: [],
+    copilotHistory: [],
     pomodoro: {
       mode: 'FOCUS',
       status: 'IDLE',
@@ -162,6 +167,35 @@ document.addEventListener('DOMContentLoaded', () => {
   const aiVoiceStatusText = document.getElementById('ai-voice-status-text');
   const aiChatSendBtn = document.getElementById('ai-chat-send-btn');
   const aiSuggestionBtns = document.querySelectorAll('.ai-chip');
+  const aiCopilotUndoBtn = document.getElementById('ai-copilot-undo-btn');
+
+  // View Switcher & Weekly Analytics DOM
+  const viewPlannerBtn = document.getElementById('view-planner-btn');
+  const viewAnalyticsBtn = document.getElementById('view-analytics-btn');
+  const plannerView = document.getElementById('planner-view');
+  const analyticsView = document.getElementById('analytics-view');
+  const analyticsRefreshBtn = document.getElementById('analytics-refresh-btn');
+  const analyticsTotalCompleted = document.getElementById('analytics-total-completed');
+  const analyticsTotalFocus = document.getElementById('analytics-total-focus');
+  const analyticsTotalPomo = document.getElementById('analytics-total-pomo');
+  const analyticsAccuracy = document.getElementById('analytics-accuracy');
+  const analyticsWeeklyChart = document.getElementById('analytics-weekly-chart');
+  const analyticsCategoriesList = document.getElementById('analytics-categories-list');
+
+  // Direct Task Edit & Subtasks Modal DOM
+  const editTaskModal = document.getElementById('edit-task-modal');
+  const editTaskForm = document.getElementById('edit-task-form');
+  const closeEditTaskModalBtn = document.getElementById('close-edit-task-modal-btn');
+  const cancelEditTaskBtn = document.getElementById('cancel-edit-task-btn');
+  const editTaskTitle = document.getElementById('edit-task-title');
+  const editTaskMinutes = document.getElementById('edit-task-minutes');
+  const editTaskStartTime = document.getElementById('edit-task-start-time');
+  const editTaskCategory = document.getElementById('edit-task-category');
+  const editTaskPriority = document.getElementById('edit-task-priority');
+  const editTaskEnergy = document.getElementById('edit-task-energy');
+  const editSubtasksList = document.getElementById('edit-subtasks-list');
+  const editSubtaskInput = document.getElementById('edit-subtask-input');
+  const editSubtaskAddBtn = document.getElementById('edit-subtask-add-btn');
 
   let copilotRecognition = null;
   let copilotListening = false;
@@ -413,6 +447,63 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
         if (cmd) sendCopilotPrompt(cmd);
       });
     });
+    if (aiCopilotUndoBtn) {
+      aiCopilotUndoBtn.addEventListener('click', handleCopilotUndo);
+    }
+
+    // View Switcher & Weekly Analytics events
+    if (viewPlannerBtn) viewPlannerBtn.addEventListener('click', () => switchDashboardView('planner'));
+    if (viewAnalyticsBtn) viewAnalyticsBtn.addEventListener('click', () => switchDashboardView('analytics'));
+    if (analyticsRefreshBtn) analyticsRefreshBtn.addEventListener('click', loadWeeklyAnalytics);
+
+    // Task Edit & Subtasks Modal events
+    if (closeEditTaskModalBtn) closeEditTaskModalBtn.addEventListener('click', closeEditTaskModal);
+    if (cancelEditTaskBtn) cancelEditTaskBtn.addEventListener('click', closeEditTaskModal);
+    if (editTaskModal) {
+      editTaskModal.addEventListener('click', (e) => {
+        if (e.target === editTaskModal) closeEditTaskModal();
+      });
+    }
+    if (editTaskForm) editTaskForm.addEventListener('submit', handleSaveTaskEdit);
+    if (editSubtaskAddBtn) editSubtaskAddBtn.addEventListener('click', addSubtaskDraft);
+    if (editSubtaskInput) {
+      editSubtaskInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          addSubtaskDraft();
+        }
+      });
+    }
+
+    // Keyboard shortcuts (safe when not typing in inputs or inside modals)
+    document.addEventListener('keydown', (e) => {
+      if (!state.currentUser || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = document.activeElement ? document.activeElement.tagName : '';
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+      if (document.querySelector('.modal-overlay.active')) {
+        if (e.key === 'Escape') {
+          closeEditTaskModal();
+          cancelFeedbackModal();
+          settingsModal.classList.remove('active');
+        }
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+      if (key === 'n') {
+        e.preventDefault();
+        switchDashboardView('planner');
+        const titleEl = document.getElementById('task-title');
+        if (titleEl) titleEl.focus();
+      } else if (e.key === '/') {
+        e.preventDefault();
+        const isClosed = aiCopilotPopover && aiCopilotPopover.classList.contains('hidden');
+        toggleCopilotPopover(isClosed);
+      } else if (key === 'p') {
+        e.preventDefault();
+        togglePomodoro();
+      }
+    });
   }
 
   function readRoutineFile(file) {
@@ -513,6 +604,10 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     state.anchors = [];
     state.profile = null;
     state.habitDrift = null;
+    state.analytics = null;
+    state.copilotHistory = [];
+    if (aiCopilotUndoBtn) aiCopilotUndoBtn.classList.add('hidden');
+    switchDashboardView('planner');
     appShell.classList.add('hidden');
     authScreen.classList.remove('hidden');
     showAuthView('login');
@@ -751,24 +846,37 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
     unscheduledQueue.classList.remove('hidden');
     unscheduledQueue.innerHTML = `
-      <div class="mb-2 flex items-center justify-between">
+      <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
         <span class="text-xs font-semibold uppercase tracking-wider text-[#c93e12]">Unscheduled / Pending Queue (${unscheduledTasks.length})</span>
-        <span class="text-xs text-[#666666]">Click "Smart Schedule Day" to place on timeline</span>
+        <div class="flex items-center gap-2">
+          <button type="button" id="rollover-overflow-btn" class="rounded border border-[#E8D5CF] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#222222] transition hover:border-[#222222] hover:bg-[#EDEDED]">
+            Move overflow to tomorrow →
+          </button>
+          <span class="hidden text-xs text-[#666666] sm:inline">or click "Smart Schedule Day"</span>
+        </div>
       </div>
       <div class="flex flex-col gap-1.5" id="unscheduled-queue-items"></div>
     `;
+
+    const rolloverBtn = unscheduledQueue.querySelector('#rollover-overflow-btn');
+    if (rolloverBtn) {
+      rolloverBtn.addEventListener('click', handleRolloverOverflow);
+    }
 
     const listEl = unscheduledQueue.querySelector('#unscheduled-queue-items');
     unscheduledTasks.forEach(t => {
       const row = document.createElement('div');
       row.className = 'flex items-center justify-between gap-2 rounded-lg border border-black/10 bg-white px-3 py-2 text-xs';
       const isRescheduled = t.status === 'RESCHEDULED';
+      const subs = t.subtasks || [];
+      const subDone = subs.filter(s => s.done).length;
       row.innerHTML = `
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2">
-            <span class="truncate font-medium text-[#222222]">${escapeHtml(t.title)}</span>
+            <button type="button" class="edit-task-title-btn truncate text-left font-medium text-[#222222] hover:underline">${escapeHtml(t.title)}</button>
             <span class="badge ${getCategoryBadgeClass(t.category)}">${escapeHtml(t.category || 'DEEP_WORK')}</span>
             ${isRescheduled ? '<span class="badge bg-[#ffc5b1] text-[#6d2007]">Overflow</span>' : ''}
+            ${subs.length > 0 ? `<span class="badge bg-[#EDEDED] text-[#222222]">${subDone}/${subs.length} subtasks</span>` : ''}
           </div>
           <div class="mt-0.5 text-[11px] text-[#666666]">
             ${t.estimatedMinutes}m • Priority: ${escapeHtml(t.priority || 'MEDIUM')} • Load: ${escapeHtml(t.energyDemand || 'MEDIUM')}
@@ -776,10 +884,13 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
           </div>
         </div>
         <div class="flex shrink-0 items-center gap-1">
+          <button type="button" class="edit-task-btn rounded bg-[#F8F8F8] px-2 py-1 text-[11px] font-semibold text-[#222222] transition hover:bg-[#EDEDED]" title="Edit task &amp; subtasks">✎ Edit</button>
           <button type="button" class="focus-task-btn rounded bg-[#EDEDED] px-2 py-1 text-[11px] font-semibold text-[#222222] transition hover:bg-[#222222] hover:text-white" title="Start Pomodoro focus on this task">▶ Focus</button>
           <button type="button" class="delete-task-btn rounded px-2 py-1 text-[#777777] transition hover:bg-[#ededed] hover:text-[#fa5d29]" title="Delete task" aria-label="Delete task">✕</button>
         </div>
       `;
+      row.querySelector('.edit-task-title-btn').addEventListener('click', () => openEditTaskModal(t));
+      row.querySelector('.edit-task-btn').addEventListener('click', () => openEditTaskModal(t));
       row.querySelector('.focus-task-btn').addEventListener('click', () => focusTaskInPomodoro(t.id));
       row.querySelector('.delete-task-btn').addEventListener('click', () => handleDeleteTask(t.id));
       listEl.appendChild(row);
@@ -905,16 +1016,20 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
         const catClass = getCategoryBadgeClass(t.category);
         const energyBadge = getEnergyBadgeHtml(t.energyDemand);
         const priorityColor = t.priority === 'HIGH' ? 'text-[#c93e12]' : (t.priority === 'LOW' ? 'text-[#777777]' : 'text-[#444444]');
+        const subs = t.subtasks || [];
+        const subDone = subs.filter(s => s.done).length;
 
         tBlock.innerHTML = `
           <div class="task-top">
             <div class="flex min-w-0 items-center gap-2">
               <input type="checkbox" class="task-complete-check" data-id="${escapeHtml(t.id)}" ${isCompleted ? 'checked disabled' : ''}>
-              <span class="task-title truncate">${escapeHtml(t.title)}</span>
+              <button type="button" class="edit-task-title-btn task-title truncate text-left hover:underline">${escapeHtml(t.title)}</button>
             </div>
             <div class="task-badges shrink-0">
               <span class="badge ${catClass}">${escapeHtml(t.category || 'DEEP_WORK')}</span>
               ${energyBadge}
+              ${subs.length > 0 ? `<span class="badge bg-[#EDEDED] text-[#222222]">${subDone}/${subs.length} steps</span>` : ''}
+              ${!isCompleted ? '<button type="button" class="edit-task-btn rounded bg-[#F8F8F8] px-2 py-0.5 text-[11px] font-semibold text-[#222222] transition hover:bg-[#EDEDED]" title="Edit task &amp; subtasks">✎ Edit</button>' : ''}
               ${!isCompleted ? '<button type="button" class="focus-task-btn rounded bg-[#EDEDED] px-2 py-0.5 text-[11px] font-semibold text-[#222222] transition hover:bg-[#222222] hover:text-white" title="Focus on task with Pomodoro">▶ Focus</button>' : ''}
               <button type="button" class="delete-task-btn rounded px-1.5 py-0.5 text-xs text-[#777777] transition hover:bg-[#ededed] hover:text-[#fa5d29]" title="Delete task" aria-label="Delete task">✕</button>
             </div>
@@ -929,6 +1044,16 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
         const check = tBlock.querySelector('.task-complete-check');
         if (check && !isCompleted) {
           check.addEventListener('change', () => openFeedbackModal(t, check));
+        }
+
+        const editTitleBtn = tBlock.querySelector('.edit-task-title-btn');
+        if (editTitleBtn) {
+          editTitleBtn.addEventListener('click', () => openEditTaskModal(t));
+        }
+
+        const editBtn = tBlock.querySelector('.edit-task-btn');
+        if (editBtn) {
+          editBtn.addEventListener('click', () => openEditTaskModal(t));
         }
 
         const focusBtn = tBlock.querySelector('.focus-task-btn');
@@ -1549,6 +1674,11 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       p.totalPhaseSeconds = p.remainingSeconds;
       p.recordedPhaseSeconds = 0;
     }
+    try {
+      if ('Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+    } catch (ignored) {}
     p.status = 'RUNNING';
     p.endTimestampMs = Date.now() + p.remainingSeconds * 1000;
     startPomodoroInterval();
@@ -1651,17 +1781,23 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       playPomodoroChime(p.mode !== 'FOCUS');
     }
 
-    advancePomodoroPhase(true);
+    advancePomodoroPhase(true, fromRestore);
   }
 
-  function advancePomodoroPhase(completedFullPhase) {
+  function advancePomodoroPhase(completedFullPhase, fromRestore = false) {
     const p = state.pomodoro;
     const finishedMode = p.mode;
+    const completedMins = Math.max(1, Math.round(p.totalPhaseSeconds / 60));
+    const prevLinkedId = p.linkedTaskId;
 
     if (finishedMode === 'FOCUS') {
       if (completedFullPhase) {
         p.sessionsToday += 1;
         showToast('Focus interval complete! Time for a short recharge.');
+        if (!fromRestore) {
+          persistPomodoroToBackend(completedMins, prevLinkedId);
+          notifyDesktop('Focus interval complete!', `Logged ${completedMins}m to your productivity history.`);
+        }
       }
       if (p.cycleNumber >= 4) {
         p.mode = 'LONG_BREAK';
@@ -1673,6 +1809,9 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     } else {
       if (completedFullPhase) {
         showToast('Break complete! Ready for the next focus block.');
+        if (!fromRestore) {
+          notifyDesktop('Break complete!', 'Ready for your next PulseSched focus interval.');
+        }
       }
       p.mode = 'FOCUS';
     }
@@ -1954,13 +2093,25 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message,
-          date: state.selectedDate
+          date: state.selectedDate,
+          history: state.copilotHistory.slice(-6)
         })
       });
 
       const data = await res.json();
+      const replyText = data.reply || 'Done.';
       if (thinkingBubble) {
-        thinkingBubble.innerHTML = formatCopilotReply(data.reply || 'Done.');
+        thinkingBubble.innerHTML = formatCopilotReply(replyText);
+      }
+
+      state.copilotHistory.push({ role: 'user', text: message });
+      state.copilotHistory.push({ role: 'assistant', text: replyText });
+      if (state.copilotHistory.length > 10) {
+        state.copilotHistory = state.copilotHistory.slice(-10);
+      }
+
+      if (aiCopilotUndoBtn) {
+        aiCopilotUndoBtn.classList.toggle('hidden', !data.undoAvailable);
       }
 
       if (data.schedulePlan && data.schedulePlan.overallEnergyAlignmentScore !== undefined) {
@@ -1970,6 +2121,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
       if (data.tasksUpdated) {
         await Promise.all([loadTasks(), loadProfile(), loadHabitDrift()]);
         renderHabitDrift();
+        if (state.activeView === 'analytics') await loadWeeklyAnalytics();
       }
     } catch (err) {
       console.error('Copilot chat error', err);
@@ -1979,6 +2131,252 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     } finally {
       aiChatSendBtn.disabled = false;
       aiChatThread.scrollTop = aiChatThread.scrollHeight;
+    }
+  }
+
+  async function handleCopilotUndo() {
+    if (!aiCopilotUndoBtn) return;
+    aiCopilotUndoBtn.disabled = true;
+    try {
+      const res = await apiFetch('/api/ai/undo', { method: 'POST' });
+      const data = await res.json();
+      appendCopilotBubble('assistant', formatCopilotReply(data.reply || 'Undone.'));
+      aiCopilotUndoBtn.classList.toggle('hidden', !data.undoAvailable);
+      if (data.tasksUpdated) {
+        await Promise.all([loadTasks(), loadProfile(), loadHabitDrift()]);
+        renderHabitDrift();
+        if (state.activeView === 'analytics') await loadWeeklyAnalytics();
+      }
+      showToast('Reverted last AI action.');
+    } catch (err) {
+      console.error('Failed to undo copilot action', err);
+      showToast('Could not undo last action.');
+    } finally {
+      aiCopilotUndoBtn.disabled = false;
+    }
+  }
+
+  // ==================== OVERFLOW ROLLOVER, EDIT MODAL & WEEKLY ANALYTICS ====================
+
+  async function persistPomodoroToBackend(minutes, taskId) {
+    try {
+      await apiFetch('/api/tasks/pomodoro', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: state.selectedDate,
+          taskId: taskId || null,
+          minutes
+        })
+      });
+      if (state.activeView === 'analytics') {
+        await loadWeeklyAnalytics();
+      }
+    } catch (err) {
+      console.warn('Could not sync Pomodoro minutes to SQLite', err);
+    }
+  }
+
+  function notifyDesktop(title, body) {
+    try {
+      if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification(title, { body });
+      }
+    } catch (ignored) {}
+  }
+
+  async function handleRolloverOverflow() {
+    try {
+      const res = await apiFetch(`/api/tasks/rollover?date=${state.selectedDate}`, { method: 'POST' });
+      const data = await res.json();
+      if (data.movedCount > 0) {
+        await Promise.all([loadTasks(), loadHabitDrift()]);
+        showToast(`Moved ${data.movedCount} overflow task(s) to ${data.targetDate}.`);
+      } else {
+        showToast('No overflow tasks to move.');
+      }
+    } catch (err) {
+      console.error('Rollover error', err);
+      showToast('Failed to move overflow tasks.');
+    }
+  }
+
+  function openEditTaskModal(task) {
+    if (!editTaskModal) return;
+    state.editingTaskId = task.id;
+    state.editingSubtasks = (task.subtasks || []).map(st => ({ ...st }));
+
+    editTaskTitle.value = task.title || '';
+    editTaskMinutes.value = task.estimatedMinutes || 45;
+    editTaskStartTime.value = task.scheduledStartTime || '';
+    editTaskCategory.value = task.category || 'DEEP_WORK';
+    editTaskPriority.value = task.priority || 'MEDIUM';
+    editTaskEnergy.value = task.energyDemand || 'MEDIUM';
+    if (editSubtaskInput) editSubtaskInput.value = '';
+
+    renderEditSubtasks();
+    editTaskModal.classList.add('active');
+    setTimeout(() => editTaskTitle.focus(), 50);
+  }
+
+  function closeEditTaskModal() {
+    if (!editTaskModal) return;
+    state.editingTaskId = null;
+    state.editingSubtasks = [];
+    editTaskModal.classList.remove('active');
+  }
+
+  function addSubtaskDraft() {
+    if (!editSubtaskInput) return;
+    const title = editSubtaskInput.value.trim();
+    if (!title) return;
+    state.editingSubtasks.push({
+      id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      done: false
+    });
+    editSubtaskInput.value = '';
+    renderEditSubtasks();
+  }
+
+  function renderEditSubtasks() {
+    if (!editSubtasksList) return;
+    editSubtasksList.innerHTML = '';
+    if (!state.editingSubtasks || state.editingSubtasks.length === 0) {
+      editSubtasksList.innerHTML = '<p class="text-xs text-[#666666]">No subtasks yet. Break this task into smaller steps below.</p>';
+      return;
+    }
+
+    state.editingSubtasks.forEach((st, idx) => {
+      const row = document.createElement('div');
+      row.className = 'flex items-center justify-between gap-2 rounded-lg border border-[#E5E5E5] bg-[#F8F8F8] px-3 py-1.5 text-xs';
+      row.innerHTML = `
+        <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+          <input type="checkbox" class="subtask-check h-3.5 w-3.5 accent-[#222222]" ${st.done ? 'checked' : ''}>
+          <span class="truncate font-medium ${st.done ? 'line-through text-[#777777]' : 'text-[#222222]'}">${escapeHtml(st.title)}</span>
+        </label>
+        <button type="button" class="remove-subtask-btn rounded px-1.5 py-0.5 text-[#777777] hover:bg-[#EDEDED] hover:text-[#FA5D29]" aria-label="Remove subtask">✕</button>
+      `;
+      row.querySelector('.subtask-check').addEventListener('change', (e) => {
+        state.editingSubtasks[idx].done = e.target.checked;
+        renderEditSubtasks();
+      });
+      row.querySelector('.remove-subtask-btn').addEventListener('click', () => {
+        state.editingSubtasks.splice(idx, 1);
+        renderEditSubtasks();
+      });
+      editSubtasksList.appendChild(row);
+    });
+  }
+
+  async function handleSaveTaskEdit(e) {
+    e.preventDefault();
+    if (!state.editingTaskId) return;
+
+    const payload = {
+      title: editTaskTitle.value.trim(),
+      estimatedMinutes: parseInt(editTaskMinutes.value, 10) || 45,
+      category: editTaskCategory.value,
+      priority: editTaskPriority.value,
+      energyDemand: editTaskEnergy.value,
+      scheduledStartTime: editTaskStartTime.value ? editTaskStartTime.value : null,
+      subtasks: state.editingSubtasks
+    };
+
+    try {
+      const res = await apiFetch(`/api/tasks/${state.editingTaskId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) throw new Error('Update failed');
+      const updated = await res.json();
+      const idx = state.tasks.findIndex(t => t.id === updated.id);
+      if (idx !== -1) state.tasks[idx] = updated;
+      closeEditTaskModal();
+      renderTimeline();
+      showToast(`Updated "${updated.title}".`);
+    } catch (err) {
+      console.error('Failed to update task', err);
+      showToast('Failed to update task.');
+    }
+  }
+
+  function switchDashboardView(viewName) {
+    state.activeView = viewName === 'analytics' ? 'analytics' : 'planner';
+    const isAnalytics = state.activeView === 'analytics';
+    if (plannerView) plannerView.classList.toggle('hidden', isAnalytics);
+    if (analyticsView) analyticsView.classList.toggle('hidden', !isAnalytics);
+    if (viewPlannerBtn) {
+      viewPlannerBtn.classList.toggle('active', !isAnalytics);
+      viewPlannerBtn.setAttribute('aria-selected', String(!isAnalytics));
+    }
+    if (viewAnalyticsBtn) {
+      viewAnalyticsBtn.classList.toggle('active', isAnalytics);
+      viewAnalyticsBtn.setAttribute('aria-selected', String(isAnalytics));
+    }
+    if (isAnalytics) {
+      loadWeeklyAnalytics();
+    }
+  }
+
+  async function loadWeeklyAnalytics() {
+    try {
+      const res = await apiFetch('/api/routine/analytics?days=7');
+      const data = await res.json();
+      state.analytics = data;
+      renderWeeklyAnalytics(data);
+    } catch (err) {
+      console.error('Failed to load weekly analytics', err);
+    }
+  }
+
+  function renderWeeklyAnalytics(data) {
+    if (!data) return;
+    if (analyticsTotalCompleted) analyticsTotalCompleted.textContent = String(data.totalCompleted ?? 0);
+    if (analyticsTotalFocus) analyticsTotalFocus.textContent = `${data.totalFocusMinutes ?? 0}m`;
+    if (analyticsTotalPomo) analyticsTotalPomo.textContent = String(data.totalPomodoroSessions ?? 0);
+    if (analyticsAccuracy && data.habitDrift) {
+      const acc = Math.round(data.habitDrift.durationEstimationAccuracy ?? 100);
+      analyticsAccuracy.textContent = `${acc}%`;
+    }
+
+    if (analyticsWeeklyChart) {
+      analyticsWeeklyChart.innerHTML = '';
+      const days = data.days || [];
+      const maxFocus = Math.max(60, ...days.map(d => d.focusMinutes || 0));
+      days.forEach(d => {
+        const focus = d.focusMinutes || 0;
+        const pct = Math.max(8, Math.round((focus / maxFocus) * 100));
+        const dayShort = (d.date || '').slice(5);
+        const col = document.createElement('div');
+        col.className = 'flex h-full flex-col items-center justify-end gap-1.5';
+        col.title = `${d.date}: ${focus}m focus • ${d.tasksCompleted} completed • ${d.pomodoroSessions} pomodoro(s)`;
+        col.innerHTML = `
+          <span class="text-[11px] font-semibold text-[#222222]">${focus}m</span>
+          <div class="w-full rounded-t-md transition-all ${focus > 0 ? 'bg-[#FA5D29]' : 'bg-[#DCDCDC]'}" style="height: ${pct}%"></div>
+          <span class="text-[11px] font-medium text-[#555555]">${escapeHtml(dayShort)}</span>
+        `;
+        analyticsWeeklyChart.appendChild(col);
+      });
+    }
+
+    if (analyticsCategoriesList) {
+      analyticsCategoriesList.innerHTML = '';
+      const entries = Object.entries(data.categoryCounts || {});
+      if (entries.length === 0) {
+        analyticsCategoriesList.innerHTML = '<p class="text-xs text-[#666666]">Add tasks to see category distribution.</p>';
+      } else {
+        entries.sort((a, b) => b[1] - a[1]).forEach(([cat, count]) => {
+          const row = document.createElement('div');
+          row.className = 'flex items-center justify-between rounded-lg border border-[#E5E5E5] bg-[#F8F8F8] px-3 py-2 text-xs';
+          row.innerHTML = `
+            <span class="badge ${getCategoryBadgeClass(cat)}">${escapeHtml(cat)}</span>
+            <span class="font-semibold text-[#222222]">${count} task${count === 1 ? '' : 's'}</span>
+          `;
+          analyticsCategoriesList.appendChild(row);
+        });
+      }
     }
   }
 
@@ -1995,8 +2393,9 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
   }
 
   function showToast(msg) {
+    document.querySelectorAll('.pulsesched-toast').forEach(el => el.remove());
     const toast = document.createElement('div');
-    toast.className = 'fixed bottom-6 left-1/2 z-[9999] -translate-x-1/2 rounded-lg border border-black/15 bg-[#222222] px-5 py-3 text-sm font-medium text-white shadow-xl';
+    toast.className = 'pulsesched-toast fixed bottom-6 left-1/2 z-[9999] -translate-x-1/2 rounded-lg border border-black/15 bg-[#222222] px-5 py-3 text-sm font-medium text-white shadow-xl';
     toast.textContent = msg;
     document.body.appendChild(toast);
     setTimeout(() => {

@@ -15,6 +15,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -46,6 +47,10 @@ public class CopilotService {
     private final OpenSourceAiService aiService;
     private final BehavioralEngine behavioralEngine;
     private final ObjectMapper objectMapper;
+    private final Map<Integer, Deque<UndoSnapshot>> undoStackByUser = new ConcurrentHashMap<>();
+    private final Map<Integer, String> lastTaskIdByUser = new ConcurrentHashMap<>();
+
+    private record UndoSnapshot(String label, Set<LocalDate> dates, List<Task> tasks) {}
 
     public CopilotService(TaskService taskService,
                           UserProfileService profileService,
@@ -60,6 +65,11 @@ public class CopilotService {
     }
 
     public CopilotResponse processMessage(String rawMessage, LocalDate date) {
+        return processMessage(rawMessage, date, null);
+    }
+
+    public CopilotResponse processMessage(String rawMessage, LocalDate date, List<Map<String, String>> history) {
+        int userId = activeUserId();
         LocalDate targetDate = date != null ? date : LocalDate.now();
         String message = rawMessage == null ? "" : rawMessage.trim();
         String engineLabel = aiService.isOllamaAvailable()
@@ -67,75 +77,106 @@ public class CopilotService {
                 : "JAVA_BEHAVIORAL_HEURISTICS";
 
         if (message.isEmpty()) {
-            return new CopilotResponse(
+            return withUndoFlag(userId, new CopilotResponse(
                     "Ask me to **add a task**, **reschedule your day**, **move a task to a new time**, **find free time**, or **recommend what to do next**.",
                     "ANSWER", false, engineLabel
-            );
+            ));
         }
 
         String lower = message.toLowerCase(Locale.ROOT);
 
-        // 1. Fast deterministic dispatch for exact productivity commands
+        // 0. Undo & Overflow rollover commands
+        if (lower.matches("^(?:please\\s+)?undo(?:\\s+that|\\s+last(?:\\s+action)?)?$")) {
+            return undoLastAction();
+        }
+        if (lower.matches(".*\\b(move|push|shift|roll\\s*over)\\b.*\\boverflow\\b.*\\b(tomorrow|next\\s+day)\\b.*")
+                || lower.matches(".*\\b(overflow|unscheduled)\\b.*\\btomorrow\\b.*")) {
+            return withUndoFlag(userId, handleRolloverOverflow(userId, targetDate, engineLabel));
+        }
+
+        // 1. Follow-up modifiers referencing last mentioned task ("make it 60m", "move it to 4pm", "set it to high priority")
+        CopilotResponse followUp = tryHandleFollowUp(userId, message, lower, targetDate, engineLabel);
+        if (followUp != null) {
+            return withUndoFlag(userId, followUp);
+        }
+
+        // 2. Fast deterministic dispatch for exact productivity commands
         if (lower.matches(".*\\b(clear|clean|remove|delete)\\b.*\\b(done|completed)\\b.*")) {
-            return handleClearDone(targetDate, engineLabel);
+            return withUndoFlag(userId, handleClearDone(userId, targetDate, engineLabel));
         }
 
         Matcher moveMatcher = MOVE_TASK_PATTERN.matcher(message);
         if (moveMatcher.matches() && !lower.matches(".*\\b(my tasks|my day|everything|all tasks)\\b.*")) {
-            return handleMoveTask(targetDate, moveMatcher.group(1), moveMatcher.group(2), engineLabel);
+            return withUndoFlag(userId, handleMoveTask(userId, targetDate, moveMatcher.group(1), moveMatcher.group(2), engineLabel));
         }
 
         if (isRescheduleDayCommand(lower)) {
-            return handleRescheduleDay(targetDate, engineLabel);
+            return withUndoFlag(userId, handleRescheduleDay(userId, targetDate, engineLabel));
         }
 
         if (lower.matches(".*\\b(what\\s+should\\s+i\\s+do|next\\s+task|what\\s+now|recommend|what\\s+next)\\b.*")) {
-            return handleRecommendNext(targetDate, engineLabel);
+            return withUndoFlag(userId, handleRecommendNext(targetDate, engineLabel));
         }
 
         if (lower.matches(".*\\b(how\\s+am\\s+i|progress|status|score|stats|summary)\\b.*")) {
-            return handleProgressReport(targetDate, engineLabel);
+            return withUndoFlag(userId, handleProgressReport(targetDate, engineLabel));
         }
 
         if (lower.matches(".*\\b(find|free\\s*time|open\\s*slot|available|how\\s+much\\s+free|gap)\\b.*")) {
-            return handleFindFreeTime(targetDate, message, engineLabel);
+            return withUndoFlag(userId, handleFindFreeTime(targetDate, message, engineLabel));
         }
 
         if (lower.matches(".*\\b(help|what\\s+can\\s+you|commands)\\b.*")) {
-            return new CopilotResponse(
+            return withUndoFlag(userId, new CopilotResponse(
                     "I can manage your day directly in SQLite:\n"
                             + "• **Add tasks**: \"Add Prepare Q4 deck for 45 min high priority\" or \"Schedule Team Sync at 3pm for 30m\"\n"
-                            + "• **Reschedule**: \"Reschedule my day\" or \"Move System Design to 16:00\"\n"
+                            + "• **Reschedule & Undo**: \"Reschedule my day\", \"Move System Design to 16:00\", \"Move overflow to tomorrow\", or \"Undo\"\n"
+                            + "• **Follow-ups**: \"Make it 60 minutes\" or \"Set priority to high\"\n"
                             + "• **Check capacity**: \"Find 60 minutes\" · \"What should I do next?\" · \"How am I doing?\"",
                     "ANSWER", false, engineLabel
-            );
+            ));
         }
 
-        // 2. Try Ollama structured intent classification when running for richer NL phrasing
-        if (aiService.isOllamaAvailable()) {
-            CopilotResponse aiParsed = tryOllamaIntent(message, targetDate, engineLabel);
-            if (aiParsed != null) {
-                return aiParsed;
-            }
-        }
-
-        // 3. Deterministic Java natural-language fallback
         if (looksLikeAddTask(lower)) {
-            return handleAddTaskFromText(message, targetDate, engineLabel, lower.contains("schedule") || TIME_PATTERN.matcher(lower).find());
+            return withUndoFlag(userId, handleAddTaskFromText(userId, message, targetDate, engineLabel, lower.contains("schedule") || extractExplicitTime(message) != null));
+        }
+
+        // 3. Try Ollama structured intent classification when running for richer conversational phrasing
+        if (aiService.isOllamaAvailable()) {
+            CopilotResponse aiParsed = tryOllamaIntent(userId, message, targetDate, history, engineLabel);
+            if (aiParsed != null) {
+                return withUndoFlag(userId, aiParsed);
+            }
         }
 
         Matcher completeMatcher = Pattern.compile("^(?:mark|finish|complete)\\s+[\"']?(.+?)[\"']?(?:\\s+(?:as\\s+)?done)?$", Pattern.CASE_INSENSITIVE).matcher(message);
         if (completeMatcher.matches()) {
-            return handleCompleteTask(targetDate, completeMatcher.group(1), engineLabel);
+            return withUndoFlag(userId, handleCompleteTask(userId, targetDate, completeMatcher.group(1), engineLabel));
         }
 
-        return new CopilotResponse(
+        return withUndoFlag(userId, new CopilotResponse(
                 "I didn't recognize that command yet. Try **\"Add Review architecture 45m high priority\"**, **\"Schedule my tasks\"**, **\"Move <task> to 15:00\"**, or **\"Find 60 minutes\"**.",
                 "ANSWER", false, "JAVA_BEHAVIORAL_HEURISTICS"
-        );
+        ));
     }
 
-    private CopilotResponse tryOllamaIntent(String message, LocalDate targetDate, String engineLabel) {
+    public CopilotResponse undoLastAction() {
+        int userId = activeUserId();
+        Deque<UndoSnapshot> stack = undoStackByUser.get(userId);
+        if (stack == null || stack.isEmpty()) {
+            return new CopilotResponse("Nothing to undo right now.", "UNDO", false, "JAVA_BEHAVIORAL_HEURISTICS");
+        }
+        UndoSnapshot snap = stack.pop();
+        taskService.replaceTasksForDates(userId, snap.dates(), snap.tasks());
+        CopilotResponse res = new CopilotResponse(
+                "Undid **" + snap.label() + "** and restored your schedule snapshot.",
+                "UNDO", true, "JAVA_BEHAVIORAL_HEURISTICS"
+        );
+        res.setUndoAvailable(!stack.isEmpty());
+        return res;
+    }
+
+    private CopilotResponse tryOllamaIntent(int userId, String message, LocalDate targetDate, List<Map<String, String>> history, String engineLabel) {
         try {
             List<Task> dayTasks = taskService.getTasksForDate(targetDate);
             StringBuilder taskSummary = new StringBuilder();
@@ -146,33 +187,54 @@ public class CopilotService {
                         .append(", mins=").append(t.getEstimatedMinutes()).append(")\n");
             }
 
+            StringBuilder histBlock = new StringBuilder();
+            if (history != null && !history.isEmpty()) {
+                int fromIdx = Math.max(0, history.size() - 6);
+                histBlock.append("\nRecent conversation context:\n");
+                for (int i = fromIdx; i < history.size(); i++) {
+                    Map<String, String> turn = history.get(i);
+                    histBlock.append(turn.getOrDefault("role", "user")).append(": ")
+                            .append(turn.getOrDefault("text", "")).append("\n");
+                }
+            }
+
+            String lastId = lastTaskIdByUser.get(userId);
+            Task lastTask = lastId != null ? taskService.getTaskById(lastId) : null;
+
             String prompt = "You are PulseSched AI Copilot. Interpret the user's request for date " + targetDate + ".\n"
                     + "Existing tasks today:\n" + (taskSummary.length() > 0 ? taskSummary : "(none)\n")
+                    + (lastTask != null ? "Most recently discussed task: \"" + lastTask.getTitle() + "\"\n" : "")
+                    + histBlock
                     + "\nUser message: \"" + message.replace("\"", "'") + "\"\n\n"
                     + "Return ONLY JSON with keys:\n"
                     + "{\n"
-                    + "  \"action\": \"ADD_TASK | RESCHEDULE_DAY | MOVE_TASK | RECOMMEND_NEXT | FIND_FREE_TIME | PROGRESS_REPORT | CLEAR_DONE | COMPLETE_TASK | ANSWER\",\n"
-                    + "  \"title\": \"cleaned task title if ADD_TASK\",\n"
+                    + "  \"action\": \"ADD_TASK | RESCHEDULE_DAY | MOVE_TASK | ROLLOVER_OVERFLOW | RECOMMEND_NEXT | FIND_FREE_TIME | PROGRESS_REPORT | CLEAR_DONE | COMPLETE_TASK | UNDO | ANSWER\",\n"
+                    + "  \"title\": \"\",\n"
                     + "  \"durationMinutes\": 45,\n"
                     + "  \"priority\": \"HIGH | MEDIUM | LOW\",\n"
                     + "  \"category\": \"DEEP_WORK | CREATIVE | ADMINISTRATIVE | HEALTH_FITNESS | LEARNING | ERRAND | REST_LEISURE\",\n"
                     + "  \"energyDemand\": \"HIGH | MEDIUM | LOW\",\n"
-                    + "  \"autoSchedule\": true,\n"
-                    + "  \"startTime\": \"HH:mm or null\",\n"
-                    + "  \"targetTaskTitle\": \"matching existing task title if MOVE_TASK or COMPLETE_TASK\",\n"
+                    + "  \"autoSchedule\": false,\n"
+                    + "  \"startTime\": null,\n"
+                    + "  \"targetTaskTitle\": \"\",\n"
                     + "  \"requestedFreeMinutes\": 60,\n"
-                    + "  \"reply\": \"concise direct answer if action is ANSWER\"\n"
-                    + "}";
+                    + "  \"reply\": \"\"\n"
+                    + "}\n"
+                    + "Note: Copy exact task names from the user's message; do not invent placeholder text.";
 
             String json = aiService.generateJsonCompletion(prompt);
             JsonNode root = objectMapper.readTree(json);
             String action = root.path("action").asText("ANSWER").toUpperCase(Locale.ROOT);
 
             switch (action) {
+                case "UNDO":
+                    return undoLastAction();
+                case "ROLLOVER_OVERFLOW":
+                    return handleRolloverOverflow(userId, targetDate, engineLabel);
                 case "ADD_TASK": {
                     String title = root.path("title").asText("").trim();
-                    if (title.isEmpty()) {
-                        return handleAddTaskFromText(message, targetDate, engineLabel, message.toLowerCase(Locale.ROOT).contains("schedule"));
+                    if (title.isEmpty() || title.toLowerCase(Locale.ROOT).contains("task title") || title.toLowerCase(Locale.ROOT).startsWith("example")) {
+                        return handleAddTaskFromText(userId, message, targetDate, engineLabel, message.toLowerCase(Locale.ROOT).contains("schedule"));
                     }
                     int mins = clampDuration(root.path("durationMinutes").asInt(45));
                     Enums.Priority priority = parsePriorityEnum(root.path("priority").asText("MEDIUM"));
@@ -180,12 +242,12 @@ public class CopilotService {
                     Enums.EnergyDemand energy = parseEnergyEnum(root.path("energyDemand").asText(category.getTypicalEnergy().name()));
                     LocalTime explicitStart = parseLocalTimeSafe(root.path("startTime").asText(null));
                     boolean autoSchedule = root.path("autoSchedule").asBoolean(message.toLowerCase(Locale.ROOT).contains("schedule") || explicitStart != null);
-                    return createAndPersistTask(title, mins, priority, category, energy, explicitStart, targetDate, autoSchedule, engineLabel);
+                    return createAndPersistTask(userId, title, mins, priority, category, energy, explicitStart, targetDate, autoSchedule, engineLabel);
                 }
                 case "RESCHEDULE_DAY":
-                    return handleRescheduleDay(targetDate, engineLabel);
+                    return handleRescheduleDay(userId, targetDate, engineLabel);
                 case "MOVE_TASK":
-                    return handleMoveTask(targetDate, root.path("targetTaskTitle").asText(""), root.path("startTime").asText(""), engineLabel);
+                    return handleMoveTask(userId, targetDate, root.path("targetTaskTitle").asText(""), root.path("startTime").asText(""), engineLabel);
                 case "RECOMMEND_NEXT":
                     return handleRecommendNext(targetDate, engineLabel);
                 case "PROGRESS_REPORT":
@@ -193,9 +255,9 @@ public class CopilotService {
                 case "FIND_FREE_TIME":
                     return handleFindFreeTimeWithMinutes(targetDate, Math.max(15, root.path("requestedFreeMinutes").asInt(60)), engineLabel);
                 case "CLEAR_DONE":
-                    return handleClearDone(targetDate, engineLabel);
+                    return handleClearDone(userId, targetDate, engineLabel);
                 case "COMPLETE_TASK":
-                    return handleCompleteTask(targetDate, root.path("targetTaskTitle").asText(""), engineLabel);
+                    return handleCompleteTask(userId, targetDate, root.path("targetTaskTitle").asText(""), engineLabel);
                 default: {
                     String direct = root.path("reply").asText("").trim();
                     if (!direct.isEmpty()) {
@@ -229,7 +291,7 @@ public class CopilotService {
                 || lower.contains("add task");
     }
 
-    private CopilotResponse handleAddTaskFromText(String message, LocalDate targetDate, String engineLabel, boolean autoSchedule) {
+    private CopilotResponse handleAddTaskFromText(int userId, String message, LocalDate targetDate, String engineLabel, boolean autoSchedule) {
         String lower = message.toLowerCase(Locale.ROOT);
         int mins = extractDurationMinutes(message, 45);
         Enums.Priority priority = extractPriority(lower);
@@ -255,13 +317,14 @@ public class CopilotService {
             cleanedTitle = Character.toUpperCase(cleanedTitle.charAt(0)) + cleanedTitle.substring(1);
         }
 
-        return createAndPersistTask(cleanedTitle, mins, priority, category, energy, explicitStart, targetDate, autoSchedule, engineLabel);
+        return createAndPersistTask(userId, cleanedTitle, mins, priority, category, energy, explicitStart, targetDate, autoSchedule, engineLabel);
     }
 
-    private CopilotResponse createAndPersistTask(String title, int mins, Enums.Priority priority,
+    private CopilotResponse createAndPersistTask(int userId, String title, int mins, Enums.Priority priority,
                                                  Enums.TaskCategory category, Enums.EnergyDemand energy,
                                                  LocalTime explicitStart, LocalDate targetDate,
                                                  boolean autoSchedule, String engineLabel) {
+        pushUndoSnapshot(userId, "adding \"" + title + "\"", Collections.singleton(targetDate));
         Task task = new Task(title, mins, category, priority);
         task.setEnergyDemand(energy);
         task.setScheduledDate(targetDate);
@@ -272,6 +335,7 @@ public class CopilotService {
             task.setStatus(Enums.TaskStatus.PENDING);
             task.setReasoning("Placed at " + explicitStart.format(TIME_FMT) + " via PulseSched AI Copilot.");
             Task saved = taskService.saveTask(task);
+            lastTaskIdByUser.put(userId, saved.getId());
             CopilotResponse res = new CopilotResponse(
                     String.format("Added & scheduled **\"%s\"** for **%s – %s** (%dm · %s priority).",
                             saved.getTitle(), saved.getScheduledStartTime(), saved.getScheduledEndTime(), mins, priority),
@@ -282,6 +346,7 @@ public class CopilotService {
         }
 
         Task saved = taskService.saveTask(task);
+        lastTaskIdByUser.put(userId, saved.getId());
         if (autoSchedule) {
             SchedulePlan plan = taskService.scheduleDay(targetDate, null);
             Task scheduledCopy = taskService.getTaskById(saved.getId());
@@ -306,7 +371,7 @@ public class CopilotService {
         return res;
     }
 
-    private CopilotResponse handleRescheduleDay(LocalDate targetDate, String engineLabel) {
+    private CopilotResponse handleRescheduleDay(int userId, LocalDate targetDate, String engineLabel) {
         List<Task> before = taskService.getTasksForDate(targetDate);
         long pendingCount = before.stream().filter(t -> t.getStatus() != Enums.TaskStatus.COMPLETED).count();
         if (pendingCount == 0) {
@@ -316,6 +381,7 @@ public class CopilotService {
             );
         }
 
+        pushUndoSnapshot(userId, "rescheduling " + targetDate, Collections.singleton(targetDate));
         SchedulePlan plan = taskService.scheduleDay(targetDate, null);
         long scheduledCount = plan.getScheduledTasks().stream()
                 .filter(t -> t.getScheduledStartTime() != null && t.getStatus() != Enums.TaskStatus.RESCHEDULED)
@@ -336,7 +402,7 @@ public class CopilotService {
         return res;
     }
 
-    private CopilotResponse handleMoveTask(LocalDate targetDate, String taskQuery, String timeRaw, String engineLabel) {
+    private CopilotResponse handleMoveTask(int userId, LocalDate targetDate, String taskQuery, String timeRaw, String engineLabel) {
         LocalTime targetTime = parseLocalTimeSafe(timeRaw);
         if (targetTime == null) {
             return new CopilotResponse(
@@ -345,7 +411,7 @@ public class CopilotService {
             );
         }
 
-        Task match = findTaskByQuery(targetDate, taskQuery);
+        Task match = resolveReferencedTask(userId, targetDate, taskQuery);
         if (match == null) {
             return new CopilotResponse(
                     "I couldn't find an active task matching **\"" + taskQuery + "\"** on " + targetDate + ".",
@@ -353,6 +419,7 @@ public class CopilotService {
             );
         }
 
+        pushUndoSnapshot(userId, "moving \"" + match.getTitle() + "\"", Collections.singleton(targetDate));
         int duration = match.getEstimatedMinutes() > 0 ? match.getEstimatedMinutes() : 45;
         LocalTime endTime = targetTime.plusMinutes(duration);
         match.setScheduledStartTime(targetTime);
@@ -360,11 +427,75 @@ public class CopilotService {
         match.setStatus(Enums.TaskStatus.PENDING);
         match.setReasoning("Moved to " + targetTime.format(TIME_FMT) + " via PulseSched AI Copilot.");
         taskService.saveTask(match);
+        lastTaskIdByUser.put(userId, match.getId());
 
         return new CopilotResponse(
                 String.format("Moved **\"%s\"** to **%s – %s** (%dm).",
                         match.getTitle(), targetTime.format(TIME_FMT), endTime.format(TIME_FMT), duration),
                 "MOVE_TASK", true, engineLabel
+        );
+    }
+
+    private CopilotResponse tryHandleFollowUp(int userId, String message, String lower, LocalDate targetDate, String engineLabel) {
+        boolean mentionsIt = lower.matches(".*\\b(it|that|this\\s+task)\\b.*") || lower.startsWith("actually ");
+        if (!mentionsIt) return null;
+
+        String lastId = lastTaskIdByUser.get(userId);
+        Task target = lastId != null ? taskService.getTaskById(lastId) : null;
+        if (target == null || target.getStatus() == Enums.TaskStatus.COMPLETED) {
+            return null;
+        }
+
+        Matcher durM = DURATION_PATTERN.matcher(message);
+        boolean hasDurationChange = durM.find() && lower.matches(".*\\b(make|change|set|update|extend|shorten)\\b.*");
+        boolean hasPriorityChange = lower.matches(".*\\b(priority|urgent|high|medium|low)\\b.*")
+                && lower.matches(".*\\b(make|change|set|update|mark)\\b.*");
+
+        if (!hasDurationChange && !hasPriorityChange) {
+            return null;
+        }
+
+        pushUndoSnapshot(userId, "updating \"" + target.getTitle() + "\"", Collections.singleton(target.getScheduledDate()));
+        List<String> changes = new ArrayList<>();
+        if (hasDurationChange) {
+            int newMins = extractDurationMinutes(message, target.getEstimatedMinutes());
+            target.setEstimatedMinutes(newMins);
+            if (target.getScheduledStartTime() != null) {
+                target.setScheduledEndTime(target.getScheduledStartTime().plusMinutes(newMins));
+            }
+            changes.add(newMins + "m duration");
+        }
+        if (hasPriorityChange) {
+            Enums.Priority nextP = lower.contains("high") || lower.contains("urgent") ? Enums.Priority.HIGH
+                    : (lower.contains("low") ? Enums.Priority.LOW : Enums.Priority.MEDIUM);
+            target.setPriority(nextP);
+            changes.add(nextP + " priority");
+        }
+        taskService.saveTask(target);
+
+        return new CopilotResponse(
+                String.format("Updated **\"%s\"** (%s).", target.getTitle(), String.join(" · ", changes)),
+                "UPDATE_LAST_TASK", true, engineLabel
+        );
+    }
+
+    private CopilotResponse handleRolloverOverflow(int userId, LocalDate sourceDate, String engineLabel) {
+        Set<LocalDate> dates = Set.of(sourceDate, sourceDate.plusDays(1));
+        pushUndoSnapshot(userId, "moving overflow to tomorrow", dates);
+        Map<String, Object> result = taskService.moveOverflowToTomorrow(sourceDate);
+        int movedCount = ((Number) result.getOrDefault("movedCount", 0)).intValue();
+        if (movedCount == 0) {
+            Deque<UndoSnapshot> stack = undoStackByUser.get(userId);
+            if (stack != null && !stack.isEmpty()) stack.pop();
+            return new CopilotResponse(
+                    "There are no overflow or unscheduled tasks on **" + sourceDate + "** to push to tomorrow.",
+                    "ROLLOVER_OVERFLOW", false, engineLabel
+            );
+        }
+        return new CopilotResponse(
+                String.format("Moved **%d** unscheduled/overflow task(s) from **%s** to **%s**.",
+                        movedCount, sourceDate, sourceDate.plusDays(1)),
+                "ROLLOVER_OVERFLOW", true, engineLabel
         );
     }
 
@@ -486,13 +617,14 @@ public class CopilotService {
         return new CopilotResponse(sb.toString(), "FIND_FREE_TIME", false, engineLabel);
     }
 
-    private CopilotResponse handleClearDone(LocalDate targetDate, String engineLabel) {
+    private CopilotResponse handleClearDone(int userId, LocalDate targetDate, String engineLabel) {
         List<Task> doneTasks = taskService.getTasksForDate(targetDate).stream()
                 .filter(t -> t.getStatus() == Enums.TaskStatus.COMPLETED)
                 .toList();
         if (doneTasks.isEmpty()) {
             return new CopilotResponse("No completed tasks to clear on **" + targetDate + "**.", "CLEAR_DONE", false, engineLabel);
         }
+        pushUndoSnapshot(userId, "clearing completed tasks", Collections.singleton(targetDate));
         int deleted = 0;
         for (Task t : doneTasks) {
             if (taskService.deleteTask(t.getId())) deleted++;
@@ -503,11 +635,12 @@ public class CopilotService {
         );
     }
 
-    private CopilotResponse handleCompleteTask(LocalDate targetDate, String query, String engineLabel) {
-        Task match = findTaskByQuery(targetDate, query);
+    private CopilotResponse handleCompleteTask(int userId, LocalDate targetDate, String query, String engineLabel) {
+        Task match = resolveReferencedTask(userId, targetDate, query);
         if (match == null) {
             return new CopilotResponse("No active task matching **\"" + query + "\"** was found.", "ANSWER", false, engineLabel);
         }
+        pushUndoSnapshot(userId, "completing \"" + match.getTitle() + "\"", Collections.singleton(targetDate));
         TaskFeedbackRequest req = new TaskFeedbackRequest();
         req.setTaskId(match.getId());
         req.setActualMinutes(match.getEstimatedMinutes() > 0 ? match.getEstimatedMinutes() : 30);
@@ -519,6 +652,72 @@ public class CopilotService {
                 String.format("Marked **\"%s\"** as completed (%dm logged) and updated your behavioral profile.", match.getTitle(), req.getActualMinutes()),
                 "COMPLETE_TASK", true, engineLabel
         );
+    }
+
+    private Task resolveReferencedTask(int userId, LocalDate targetDate, String query) {
+        if (query != null && query.trim().toLowerCase(Locale.ROOT).matches("^(it|that|this\\s*task)$")) {
+            String lastId = lastTaskIdByUser.get(userId);
+            Task last = lastId != null ? taskService.getTaskById(lastId) : null;
+            if (last != null && last.getStatus() != Enums.TaskStatus.COMPLETED) {
+                return last;
+            }
+        }
+        return findTaskByQuery(targetDate, query);
+    }
+
+    private int activeUserId() {
+        return taskService.activeUserId();
+    }
+
+    private CopilotResponse withUndoFlag(int userId, CopilotResponse res) {
+        Deque<UndoSnapshot> stack = undoStackByUser.get(userId);
+        res.setUndoAvailable(stack != null && !stack.isEmpty());
+        return res;
+    }
+
+    private void pushUndoSnapshot(int userId, String label, Set<LocalDate> dates) {
+        List<Task> copies = new ArrayList<>();
+        for (LocalDate d : dates) {
+            for (Task t : taskService.getTasksForDate(d)) {
+                copies.add(cloneTask(t));
+            }
+        }
+        Deque<UndoSnapshot> stack = undoStackByUser.computeIfAbsent(userId, k -> new ArrayDeque<>());
+        stack.push(new UndoSnapshot(label, new HashSet<>(dates), copies));
+        while (stack.size() > 10) {
+            stack.removeLast();
+        }
+    }
+
+    private Task cloneTask(Task src) {
+        Task copy = new Task();
+        copy.setId(src.getId());
+        copy.setTitle(src.getTitle());
+        copy.setDescription(src.getDescription());
+        copy.setCategory(src.getCategory());
+        copy.setPriority(src.getPriority());
+        copy.setEnergyDemand(src.getEnergyDemand());
+        copy.setEstimatedMinutes(src.getEstimatedMinutes());
+        copy.setActualMinutes(src.getActualMinutes());
+        copy.setScheduledDate(src.getScheduledDate());
+        copy.setScheduledStartTime(src.getScheduledStartTime());
+        copy.setScheduledEndTime(src.getScheduledEndTime());
+        copy.setActualStartTime(src.getActualStartTime());
+        copy.setActualEndTime(src.getActualEndTime());
+        copy.setStatus(src.getStatus());
+        copy.setFeedbackRating(src.getFeedbackRating());
+        copy.setFeedbackNotes(src.getFeedbackNotes());
+        copy.setReasoning(src.getReasoning());
+        List<Task.SubTask> subCopies = new ArrayList<>();
+        if (src.getSubtasks() != null) {
+            for (Task.SubTask st : src.getSubtasks()) {
+                Task.SubTask sc = new Task.SubTask(st.getTitle(), st.isDone());
+                sc.setId(st.getId());
+                subCopies.add(sc);
+            }
+        }
+        copy.setSubtasks(subCopies);
+        return copy;
     }
 
     private Task findTaskByQuery(LocalDate targetDate, String query) {

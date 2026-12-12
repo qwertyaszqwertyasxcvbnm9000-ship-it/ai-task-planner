@@ -12,10 +12,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/routine")
-@CrossOrigin(origins = "*")
 public class RoutineController {
 
     private final UserProfileService profileService;
@@ -70,5 +70,10 @@ public class RoutineController {
     @GetMapping("/drift")
     public ResponseEntity<HabitDriftReport> getHabitDriftReport() {
         return ResponseEntity.ok(taskService.getHabitDriftReport());
+    }
+
+    @GetMapping("/analytics")
+    public ResponseEntity<Map<String, Object>> getWeeklyAnalytics(@RequestParam(defaultValue = "7") int days) {
+        return ResponseEntity.ok(taskService.getWeeklyAnalytics(days));
     }
 }

@@ -10,6 +10,7 @@ public class CopilotResponse {
     private Task createdTask;
     private SchedulePlan schedulePlan;
     private String engineUsed;
+    private boolean undoAvailable;
 
     public CopilotResponse() {}
 
@@ -37,4 +38,7 @@ public class CopilotResponse {
 
     public String getEngineUsed() { return engineUsed; }
     public void setEngineUsed(String engineUsed) { this.engineUsed = engineUsed; }
+
+    public boolean isUndoAvailable() { return undoAvailable; }
+    public void setUndoAvailable(boolean undoAvailable) { this.undoAvailable = undoAvailable; }
 }

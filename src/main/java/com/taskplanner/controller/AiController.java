@@ -12,7 +12,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/ai")
-@CrossOrigin(origins = "*")
 public class AiController {
 
     private final OpenSourceAiService aiService;
@@ -51,6 +50,15 @@ public class AiController {
     @PostMapping("/chat")
     public ResponseEntity<CopilotResponse> chatWithCopilot(@RequestBody CopilotRequest request) {
         String message = request != null ? request.getMessage() : "";
-        return ResponseEntity.ok(copilotService.processMessage(message, request != null ? request.getDate() : null));
+        return ResponseEntity.ok(copilotService.processMessage(
+                message,
+                request != null ? request.getDate() : null,
+                request != null ? request.getHistory() : null
+        ));
+    }
+
+    @PostMapping("/undo")
+    public ResponseEntity<CopilotResponse> undoLastCopilotAction() {
+        return ResponseEntity.ok(copilotService.undoLastAction());
     }
 }

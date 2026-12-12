@@ -120,6 +120,8 @@ public class SqliteStorageService {
                     tasks_completed    INTEGER NOT NULL DEFAULT 0,
                     tasks_pending      INTEGER NOT NULL DEFAULT 0,
                     focus_minutes      INTEGER NOT NULL DEFAULT 0,
+                    pomodoro_minutes   INTEGER NOT NULL DEFAULT 0,
+                    pomodoro_sessions  INTEGER NOT NULL DEFAULT 0,
                     productivity_score REAL CHECK (productivity_score BETWEEN 0 AND 100),
                     FOREIGN KEY (user_id) REFERENCES "User"(user_id)
                         ON DELETE CASCADE ON UPDATE CASCADE,
@@ -144,10 +146,16 @@ public class SqliteStorageService {
                     feedback_rating   TEXT,
                     feedback_notes    TEXT,
                     reasoning         TEXT,
+                    subtasks_json     TEXT,
                     FOREIGN KEY (task_id) REFERENCES Task(task_id)
                         ON DELETE CASCADE ON UPDATE CASCADE
                 )
                 """);
+
+            // Safe additive column migrations for existing taskplanner.db databases
+            addColumnIfMissing(st, "ALTER TABLE Productivity ADD COLUMN pomodoro_minutes INTEGER NOT NULL DEFAULT 0");
+            addColumnIfMissing(st, "ALTER TABLE Productivity ADD COLUMN pomodoro_sessions INTEGER NOT NULL DEFAULT 0");
+            addColumnIfMissing(st, "ALTER TABLE TaskMetadata ADD COLUMN subtasks_json TEXT");
 
             st.execute("""
                 CREATE TABLE IF NOT EXISTS RoutineAnchor (
@@ -521,6 +529,7 @@ public class SqliteStorageService {
             SELECT t.task_id, t.title, t.description, t.priority, t.status, t.due_date, t.estimated_minutes,
                    m.task_uuid, m.category, m.energy_demand, m.app_status, m.actual_minutes,
                    m.actual_start_time, m.actual_end_time, m.feedback_rating, m.feedback_notes, m.reasoning,
+                   m.subtasks_json,
                    s.scheduled_date AS sched_date, s.start_time AS sched_start, s.end_time AS sched_end
             FROM Task t
             LEFT JOIN TaskMetadata m ON m.task_id = t.task_id
@@ -577,6 +586,16 @@ public class SqliteStorageService {
                     }
                     task.setFeedbackNotes(rs.getString("feedback_notes"));
                     task.setReasoning(rs.getString("reasoning"));
+                    String subJson = rs.getString("subtasks_json");
+                    if (subJson != null && !subJson.isBlank()) {
+                        try {
+                            List<Task.SubTask> subs = objectMapper.readValue(
+                                    subJson,
+                                    objectMapper.getTypeFactory().constructCollectionType(List.class, Task.SubTask.class)
+                            );
+                            task.setSubtasks(subs);
+                        } catch (Exception ignored) {}
+                    }
                     tasks.add(task);
                 }
             }
@@ -714,8 +733,8 @@ public class SqliteStorageService {
         String metaSql = """
             INSERT INTO TaskMetadata (
                 task_uuid, task_id, category, energy_demand, app_status, actual_minutes,
-                actual_start_time, actual_end_time, feedback_rating, feedback_notes, reasoning
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                actual_start_time, actual_end_time, feedback_rating, feedback_notes, reasoning, subtasks_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(task_uuid) DO UPDATE SET
                 category = excluded.category,
                 energy_demand = excluded.energy_demand,
@@ -725,7 +744,8 @@ public class SqliteStorageService {
                 actual_end_time = excluded.actual_end_time,
                 feedback_rating = excluded.feedback_rating,
                 feedback_notes = excluded.feedback_notes,
-                reasoning = excluded.reasoning
+                reasoning = excluded.reasoning,
+                subtasks_json = excluded.subtasks_json
             """;
         try (PreparedStatement ps = conn.prepareStatement(metaSql)) {
             ps.setString(1, task.getId());
@@ -740,6 +760,13 @@ public class SqliteStorageService {
             ps.setString(9, task.getFeedbackRating() != null ? task.getFeedbackRating().name() : null);
             ps.setString(10, task.getFeedbackNotes());
             ps.setString(11, task.getReasoning());
+            String subJson = null;
+            if (task.getSubtasks() != null && !task.getSubtasks().isEmpty()) {
+                try {
+                    subJson = objectMapper.writeValueAsString(task.getSubtasks());
+                } catch (Exception ignored) {}
+            }
+            ps.setString(12, subJson);
             ps.executeUpdate();
         }
 
@@ -794,12 +821,24 @@ public class SqliteStorageService {
             }
         }
 
+        int existingPomodoroMins = 0;
+        try (PreparedStatement ps = conn.prepareStatement("SELECT pomodoro_minutes FROM Productivity WHERE user_id = ? AND record_date = ?")) {
+            ps.setInt(1, userId);
+            ps.setString(2, dateStr);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    existingPomodoroMins = rs.getInt("pomodoro_minutes");
+                }
+            }
+        }
+
         int total = done + pending;
+        int combinedFocus = focus + existingPomodoroMins;
         double score = total > 0 ? Math.round((done * 1000.0) / total) / 10.0 : 0.0;
 
         String upsertSql = """
-            INSERT INTO Productivity (user_id, record_date, tasks_completed, tasks_pending, focus_minutes, productivity_score)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO Productivity (user_id, record_date, tasks_completed, tasks_pending, focus_minutes, pomodoro_minutes, pomodoro_sessions, productivity_score)
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?)
             ON CONFLICT(user_id, record_date) DO UPDATE SET
                 tasks_completed = excluded.tasks_completed,
                 tasks_pending = excluded.tasks_pending,
@@ -811,9 +850,111 @@ public class SqliteStorageService {
             ps.setString(2, dateStr);
             ps.setInt(3, done);
             ps.setInt(4, pending);
-            ps.setInt(5, focus);
-            ps.setDouble(6, score);
+            ps.setInt(5, combinedFocus);
+            ps.setInt(6, existingPomodoroMins);
+            ps.setDouble(7, score);
             ps.executeUpdate();
+        }
+    }
+
+    public synchronized Map<String, Object> recordPomodoroSession(int userId, LocalDate date, int minutes) {
+        LocalDate target = date != null ? date : LocalDate.now();
+        int safeMins = Math.max(1, Math.min(240, minutes));
+        String dateStr = target.toString();
+
+        try (Connection conn = getConnection()) {
+            String upsertSql = """
+                INSERT INTO Productivity (user_id, record_date, tasks_completed, tasks_pending, focus_minutes, pomodoro_minutes, pomodoro_sessions, productivity_score)
+                VALUES (?, ?, 0, 0, ?, ?, 1, 0.0)
+                ON CONFLICT(user_id, record_date) DO UPDATE SET
+                    pomodoro_minutes = Productivity.pomodoro_minutes + excluded.pomodoro_minutes,
+                    pomodoro_sessions = Productivity.pomodoro_sessions + 1,
+                    focus_minutes = Productivity.focus_minutes + excluded.pomodoro_minutes
+                """;
+            try (PreparedStatement ps = conn.prepareStatement(upsertSql)) {
+                ps.setInt(1, userId);
+                ps.setString(2, dateStr);
+                ps.setInt(3, safeMins);
+                ps.setInt(4, safeMins);
+                ps.executeUpdate();
+            }
+
+            try (PreparedStatement q = conn.prepareStatement(
+                    "SELECT pomodoro_sessions, pomodoro_minutes, focus_minutes FROM Productivity WHERE user_id = ? AND record_date = ?")) {
+                q.setInt(1, userId);
+                q.setString(2, dateStr);
+                try (ResultSet rs = q.executeQuery()) {
+                    if (rs.next()) {
+                        Map<String, Object> out = new LinkedHashMap<>();
+                        out.put("date", dateStr);
+                        out.put("sessionsToday", rs.getInt("pomodoro_sessions"));
+                        out.put("pomodoroMinutesToday", rs.getInt("pomodoro_minutes"));
+                        out.put("focusMinutesToday", rs.getInt("focus_minutes"));
+                        return out;
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            log.error("Failed to record Pomodoro session for user {}: {}", userId, e.getMessage());
+        }
+        return Map.of("date", dateStr, "sessionsToday", 0, "pomodoroMinutesToday", 0, "focusMinutesToday", 0);
+    }
+
+    public synchronized List<Map<String, Object>> loadProductivityHistory(int userId, int days) {
+        int safeDays = Math.max(1, Math.min(30, days));
+        LocalDate end = LocalDate.now();
+        LocalDate start = end.minusDays(safeDays - 1L);
+
+        Map<String, Map<String, Object>> byDate = new LinkedHashMap<>();
+        for (int i = 0; i < safeDays; i++) {
+            String d = start.plusDays(i).toString();
+            Map<String, Object> empty = new LinkedHashMap<>();
+            empty.put("date", d);
+            empty.put("tasksCompleted", 0);
+            empty.put("tasksPending", 0);
+            empty.put("focusMinutes", 0);
+            empty.put("pomodoroMinutes", 0);
+            empty.put("pomodoroSessions", 0);
+            empty.put("productivityScore", 0.0);
+            byDate.put(d, empty);
+        }
+
+        String sql = """
+            SELECT record_date, tasks_completed, tasks_pending, focus_minutes, pomodoro_minutes, pomodoro_sessions, productivity_score
+            FROM Productivity
+            WHERE user_id = ? AND record_date BETWEEN ? AND ?
+            ORDER BY record_date ASC
+            """;
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, userId);
+            ps.setString(2, start.toString());
+            ps.setString(3, end.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String d = rs.getString("record_date");
+                    Map<String, Object> row = byDate.get(d);
+                    if (row != null) {
+                        row.put("tasksCompleted", rs.getInt("tasks_completed"));
+                        row.put("tasksPending", rs.getInt("tasks_pending"));
+                        row.put("focusMinutes", rs.getInt("focus_minutes"));
+                        row.put("pomodoroMinutes", rs.getInt("pomodoro_minutes"));
+                        row.put("pomodoroSessions", rs.getInt("pomodoro_sessions"));
+                        row.put("productivityScore", rs.getDouble("productivity_score"));
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            log.error("Failed to load productivity history for user {}: {}", userId, e.getMessage());
+        }
+        return new ArrayList<>(byDate.values());
+    }
+
+    private void addColumnIfMissing(Statement st, String alterSql) {
+        try {
+            st.executeUpdate(alterSql);
+        } catch (SQLException ignored) {
+            // Column already exists
         }
     }
 
