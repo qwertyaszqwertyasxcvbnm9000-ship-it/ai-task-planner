@@ -147,12 +147,24 @@ document.addEventListener('DOMContentLoaded', () => {
   const pomodoroSummaryMinutes = document.getElementById('pomodoro-summary-minutes');
 
   // PulseSched AI Copilot DOM
+  const aiCopilotPopover = document.getElementById('ai-copilot-popover');
+  const aiCopilotFab = document.getElementById('ai-copilot-fab');
+  const aiCopilotCloseBtn = document.getElementById('ai-copilot-close-btn');
+  const aiFabIconOpen = document.getElementById('ai-fab-icon-open');
+  const aiFabIconClose = document.getElementById('ai-fab-icon-close');
+  const aiFabDot = document.getElementById('ai-fab-dot');
   const aiCopilotBadge = document.getElementById('ai-copilot-badge');
   const aiChatThread = document.getElementById('ai-chat-thread');
   const aiChatForm = document.getElementById('ai-chat-form');
   const aiChatInput = document.getElementById('ai-chat-input');
+  const aiVoiceBtn = document.getElementById('ai-voice-btn');
+  const aiVoiceStatus = document.getElementById('ai-voice-status');
+  const aiVoiceStatusText = document.getElementById('ai-voice-status-text');
   const aiChatSendBtn = document.getElementById('ai-chat-send-btn');
   const aiSuggestionBtns = document.querySelectorAll('.ai-chip');
+
+  let copilotRecognition = null;
+  let copilotListening = false;
 
   // Initialize
   dateInput.value = state.selectedDate;
@@ -367,9 +379,27 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     pomodoroCompleteTaskBtn.addEventListener('click', completeLinkedPomodoroTask);
 
     // PulseSched AI Copilot events
+    if (aiCopilotFab) {
+      aiCopilotFab.addEventListener('click', () => {
+        const isClosed = aiCopilotPopover && aiCopilotPopover.classList.contains('hidden');
+        toggleCopilotPopover(isClosed);
+      });
+    }
+    if (aiCopilotCloseBtn) {
+      aiCopilotCloseBtn.addEventListener('click', () => toggleCopilotPopover(false));
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && aiCopilotPopover && !aiCopilotPopover.classList.contains('hidden')) {
+        toggleCopilotPopover(false);
+      }
+    });
+    if (aiVoiceBtn) {
+      aiVoiceBtn.addEventListener('click', toggleCopilotVoice);
+    }
     if (aiChatForm) {
       aiChatForm.addEventListener('submit', (e) => {
         e.preventDefault();
+        stopCopilotVoice();
         const msg = aiChatInput.value.trim();
         if (!msg) return;
         aiChatInput.value = '';
@@ -378,6 +408,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     }
     aiSuggestionBtns.forEach(chip => {
       chip.addEventListener('click', () => {
+        stopCopilotVoice();
         const cmd = chip.getAttribute('data-cmd');
         if (cmd) sendCopilotPrompt(cmd);
       });
@@ -487,6 +518,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
     showAuthView('login');
     loginForm.reset();
     registerForm.reset();
+    toggleCopilotPopover(false);
     resetAiCopilotThread();
     if (noticeMsg) showAuthAlert(noticeMsg, false);
   }
@@ -599,7 +631,10 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
         }
         if (aiCopilotBadge) {
           aiCopilotBadge.textContent = `Ollama • ${data.activeModel}`;
-          aiCopilotBadge.className = 'badge bg-[#AAEEC4] text-[#222222]';
+          aiCopilotBadge.className = 'badge whitespace-nowrap bg-[#AAEEC4] text-[#222222]';
+        }
+        if (aiFabDot) {
+          aiFabDot.style.backgroundColor = '#16A34A';
         }
       } else {
         dot.className = 'status-dot offline';
@@ -611,7 +646,10 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
         }
         if (aiCopilotBadge) {
           aiCopilotBadge.textContent = 'Heuristics';
-          aiCopilotBadge.className = 'badge bg-[#FFF083] text-[#222222]';
+          aiCopilotBadge.className = 'badge whitespace-nowrap bg-[#FFF083] text-[#222222]';
+        }
+        if (aiFabDot) {
+          aiFabDot.style.backgroundColor = '#FA5D29';
         }
       }
     } catch (err) {
@@ -1751,7 +1789,132 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
   // ==================== PULSESCHED AI COPILOT ====================
 
-  const DEFAULT_COPILOT_GREETING = 'Ask me to <strong class="font-semibold">add a task</strong> (e.g. <em>&ldquo;Add prepare presentation 60m high priority&rdquo;</em>), <strong class="font-semibold">reschedule</strong> your day, <strong class="font-semibold">move</strong> a task to a time, or find open focus windows.';
+  const DEFAULT_COPILOT_GREETING = 'Ask me to <strong class="font-semibold">add a task</strong> (e.g. <em>&ldquo;Add prepare presentation 60m high priority&rdquo;</em>), <strong class="font-semibold">reschedule</strong> your day, <strong class="font-semibold">move</strong> a task to a time, or use the <strong class="font-semibold">mic</strong> for voice input.';
+
+  function toggleCopilotPopover(open) {
+    if (!aiCopilotPopover || !aiCopilotFab) return;
+    const shouldOpen = Boolean(open);
+    aiCopilotPopover.classList.toggle('hidden', !shouldOpen);
+    aiCopilotFab.setAttribute('aria-expanded', String(shouldOpen));
+    aiCopilotFab.title = shouldOpen ? 'Minimize PulseSched AI Copilot' : 'Open PulseSched AI Copilot';
+    if (aiFabIconOpen && aiFabIconClose) {
+      aiFabIconOpen.classList.toggle('hidden', shouldOpen);
+      aiFabIconClose.classList.toggle('hidden', !shouldOpen);
+    }
+    if (shouldOpen && aiChatInput) {
+      setTimeout(() => aiChatInput.focus(), 50);
+      if (aiChatThread) aiChatThread.scrollTop = aiChatThread.scrollHeight;
+    } else {
+      stopCopilotVoice();
+    }
+  }
+
+  function setVoiceUiState(listening, statusMessage) {
+    copilotListening = listening;
+    if (aiVoiceBtn) {
+      aiVoiceBtn.setAttribute('aria-pressed', String(listening));
+      aiVoiceBtn.classList.toggle('bg-[#FA5D29]', listening);
+      aiVoiceBtn.classList.toggle('border-[#FA5D29]', listening);
+      aiVoiceBtn.classList.toggle('text-white', listening);
+      aiVoiceBtn.classList.toggle('bg-[#F8F8F8]', !listening);
+      aiVoiceBtn.classList.toggle('border-[#DCDCDC]', !listening);
+      aiVoiceBtn.classList.toggle('text-[#222222]', !listening);
+      aiVoiceBtn.title = listening ? 'Stop voice input' : 'Voice input (Speech-to-Text)';
+    }
+    if (aiVoiceStatus) {
+      aiVoiceStatus.classList.toggle('hidden', !listening);
+      aiVoiceStatus.classList.toggle('flex', listening);
+    }
+    if (aiVoiceStatusText && statusMessage) {
+      aiVoiceStatusText.textContent = statusMessage;
+    }
+  }
+
+  function stopCopilotVoice() {
+    if (copilotRecognition && copilotListening) {
+      try {
+        copilotRecognition.stop();
+      } catch (err) {
+        // ignore stop errors when already inactive
+      }
+    }
+    setVoiceUiState(false, 'Listening — speak your task or schedule command...');
+  }
+
+  function toggleCopilotVoice() {
+    if (copilotListening) {
+      stopCopilotVoice();
+      return;
+    }
+
+    const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognitionCtor) {
+      showToast('Voice input requires Chrome, Safari, or Edge speech recognition support.');
+      if (aiChatInput) aiChatInput.focus();
+      return;
+    }
+
+    if (!copilotRecognition) {
+      copilotRecognition = new SpeechRecognitionCtor();
+      copilotRecognition.continuous = false;
+      copilotRecognition.interimResults = true;
+      copilotRecognition.lang = navigator.language || 'en-US';
+
+      let finalTranscript = '';
+
+      copilotRecognition.onstart = () => {
+        finalTranscript = '';
+        setVoiceUiState(true, 'Listening — speak your task or schedule command...');
+      };
+
+      copilotRecognition.onresult = (event) => {
+        let interim = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const piece = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            finalTranscript += piece;
+          } else {
+            interim += piece;
+          }
+        }
+        const liveText = (finalTranscript || interim).trim();
+        if (liveText && aiChatInput) {
+          aiChatInput.value = liveText;
+        }
+        if (interim && aiVoiceStatusText) {
+          aiVoiceStatusText.textContent = `Heard: "${interim.trim()}"`;
+        }
+      };
+
+      copilotRecognition.onerror = (event) => {
+        setVoiceUiState(false);
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          showToast('Microphone access was blocked. Allow microphone permission to use voice input.');
+        } else if (event.error === 'no-speech') {
+          showToast('No speech detected. Try tapping the mic again.');
+        } else if (event.error !== 'aborted') {
+          showToast(`Voice input error: ${event.error}`);
+        }
+      };
+
+      copilotRecognition.onend = () => {
+        const spoken = (finalTranscript || (aiChatInput ? aiChatInput.value : '')).trim();
+        const wasListening = copilotListening;
+        setVoiceUiState(false);
+        if (wasListening && spoken) {
+          if (aiChatInput) aiChatInput.value = '';
+          sendCopilotPrompt(spoken);
+        }
+      };
+    }
+
+    try {
+      copilotRecognition.start();
+    } catch (err) {
+      setVoiceUiState(false);
+      showToast('Microphone is already busy — try again in a moment.');
+    }
+  }
 
   function resetAiCopilotThread() {
     if (!aiChatThread) return;
@@ -1833,7 +1996,7 @@ Dinner around 8:00 PM and bedtime by 11:15 PM.`;
 
   function showToast(msg) {
     const toast = document.createElement('div');
-    toast.className = 'fixed bottom-8 right-8 z-[9999] rounded-lg border border-black/15 bg-[#222222] px-5 py-3 text-sm font-medium text-white shadow-xl';
+    toast.className = 'fixed bottom-6 left-1/2 z-[9999] -translate-x-1/2 rounded-lg border border-black/15 bg-[#222222] px-5 py-3 text-sm font-medium text-white shadow-xl';
     toast.textContent = msg;
     document.body.appendChild(toast);
     setTimeout(() => {
